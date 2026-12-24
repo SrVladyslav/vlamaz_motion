@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "note": "Third-party executables bundled into the installer. Pinned by URL and SHA-256; the build aborts on any mismatch. To update a tool: change url + sha256 here in a reviewed commit. ffmpeg hashes equal the digests GitHub publishes for the release assets; Chrome for Testing publishes none, so its hashes were computed once from the official download and then pinned.",
+  "tools": [
+    {
+      "id": "chromium",
+      "platform": "windows-x64",
+      "version": "159.0.8154.112",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/win64/chrome-headless-shell-win64.zip",
+      "sha256": "7ad3b156ffc0c19e6cb6ecb2767c00b4d97496425d1792688e1a98bed58e8ccd",
+      "archive": "zip",
+      "strip": "chrome-headless-shell-win64/",
+      "dest": "chromium",
+      "exe": "chrome-headless-shell.exe",
+      "exclude": ["*.deps"],
+      "license": "BSD-3-Clause and third-party licenses (LICENSE.headless_shell)",
+      "source": "https://googlechromelabs.github.io/chrome-for-testing/"
+    },
+    {
+      "id": "ffmpeg",
+      "platform": "windows-x64",
+      "version": "9.1",
+      "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+      "sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+      "archive": "zip",
+      "strip": "ffmpeg-9.1-essentials_build/",
+      "dest": "ffmpeg",
+      "include": ["bin/ffmpeg.exe", "LICENSE", "README.txt"],
+      "rename": { "bin/ffmpeg.exe": "ffmpeg.exe" },
+      "exe": "ffmpeg.exe",
+      "license": "GPL-3.0-or-later (unmodified separate executable)",
+      "source": "https://ffmpeg.org/download.html#releases (ffmpeg 9.1 source), build by https://www.gyan.dev/ffmpeg/builds/"
+    },
+    {
+      "id": "chromium",
+      "platform": "linux-x64",
+      "version": "159.0.8154.112",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux64/chrome-headless-shell-linux64.zip",
+      "sha256": "698e182d4e1144476a76e1453057a7cd8b4a5532270ff8813942df620b02a802",
+      "archive": "zip",
+      "strip": "chrome-headless-shell-linux64/",
+      "dest": "chromium",
+      "exe": "chrome-headless-shell",
+      "exclude": ["*.deps"],
+      "license": "BSD-3-Clause and third-party licenses (LICENSE.headless_shell)",
+      "source": "https://googlechromelabs.github.io/chrome-for-testing/"
+    },
+    {
+      "id": "ffmpeg",
+      "platform": "linux-x64",
+      "version": "n9.1-56-ge31618adba",
+      "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-23-12-40/ffmpeg-n9.1-56-ge31618adba-linux64-gpl-9.1.tar.xz",
+      "sha256": "808e45cac2689b10ae7191263da9030b6b35d5e46c7551e4fa0b8d69dad7e6c3",
+      "archive": "tar.xz",
+      "strip": "ffmpeg-n9.1-56-ge31618adba-linux64-gpl-9.1/",
+      "dest": "ffmpeg",
+      "include": ["bin/ffmpeg", "LICENSE.txt"],
+      "rename": { "bin/ffmpeg": "ffmpeg" },
+      "exe": "ffmpeg",
+      "license": "GPL-3.0-or-later (unmodified separate executable)",
+      "source": "https://ffmpeg.org/download.html#releases (ffmpeg 9.1 source), build by https://github.com/BtbN/FFmpeg-Builds"
+    }
+  ]
+}

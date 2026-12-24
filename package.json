@@ -1,0 +1,14 @@
+{
+  "name": "vlamaz-os-motion",
+  "private": true,
+  "packageManager": "pnpm@10.33.4",
+  "license": "SEE LICENSE IN LICENSE",
+  "scripts": {
+    "build:sdk": "pnpm --filter @vlamaz/motion-sdk build",
+    "test:sdk": "pnpm --filter @vlamaz/motion-sdk test",
+    "build:connectors": "node scripts/build-connectors.mjs",
+    "dev": "pnpm build:sdk && pnpm build:connectors && pnpm --filter app tauri dev",
+    "build": "pnpm build:sdk && pnpm build:connectors && pnpm --filter app tauri build",
+    "build:app": "bash scripts/build_app.sh"
+  }
+}

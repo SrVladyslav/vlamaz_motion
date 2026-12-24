@@ -1,0 +1,43 @@
+# --- Connectors: ignored by default (plug-in / mod folder) ---
+# Only the README and the echo test connector are committed.
+# To share another connector, add an explicit un-ignore for it below.
+/llm-connectors/*
+!/llm-connectors/README.md
+!/llm-connectors/echo-connector/
+
+# --- Local tooling / personal notes ---
+.claude/
+prompt.txt
+
+# --- Secrets ---
+.env
+.env.*
+!.env.example
+
+# --- User content ---
+/projects/
+/vlamaz-os-motion-projects/
+
+# --- Build output ---
+target/
+node_modules/
+dist/
+*.tsbuildinfo
+/motion-sdk/src/assets.generated.ts
+/app/src-tauri/gen/
+/app/src-tauri/binaries/
+/app/src-tauri/resources/
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+*.log
+.claude/settings.local.json
+.claude
+.claude/*
+docs/security.md
+
+# Dev-only app settings
+.vlamaz-dev/
+/dist-app/
+/.cache/

@@ -1,0 +1,49 @@
+# cargo-deny policy (run by scripts/build_app.sh and by hand: `cargo deny check`).
+# Keep every exception here justified: an `ignore` or a wider licence list is a security decision.
+
+[graph]
+# Cargo.lock is shared by every platform, so check the whole graph, not only the host's.
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+# Known vulnerabilities and yanked crates always fail the check. "Unmaintained" is only enforced for our own
+# crates: today `cargo audit` also reports three unmaintained D-Bus crates (zbus_names, zvariant,
+# zvariant_derive; RUSTSEC-2026-0371/0370/0372) that Tauri/keyring pull in on Linux. They are not vulnerable,
+# nothing but those upstream crates can replace them, so they are a warning, not a failure. Re-check on every
+# Tauri or keyring upgrade.
+unmaintained = "workspace"
+ignore = []
+
+[licenses]
+version = 2
+# Permissive licences only. Copyleft (GPL/AGPL/LGPL) must never enter the Rust dependency graph:
+# ffmpeg is the only GPL component and it ships as a separate, unmodified executable.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Unicode-3.0",
+    "Zlib",
+    "CC0-1.0",
+    "MPL-2.0",
+]
+confidence-threshold = 0.9
+
+# Our own crates are proprietary (license-file, publish = false); only third-party crates are checked.
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

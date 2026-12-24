@@ -1,0 +1,11 @@
+{
+  "contract": 1,
+  "id": "echo",
+  "name": "Echo (test connector)",
+  "version": "0.1.0",
+  "author": "Vlamaz Motion contributors",
+  "description": "Needs no model, network or credits. Turns the prompt into a valid sample clip so you can test the whole pipeline.",
+  "entry": "target/release/echo-connector",
+  "env": [],
+  "license": "Proprietary"
+}

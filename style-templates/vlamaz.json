@@ -1,0 +1,34 @@
+{
+  "id": "vlamaz",
+  "name": "Vlamaz",
+  "global": {
+    "palette": {
+      "background": "#131313",
+      "surface": "#1f1f21",
+      "text": "#F7F7F7",
+      "muted": "#CFCDD1",
+      "accent": "#FCA702",
+      "accentText": "#030303",
+      "blue": "#3B82F6",
+      "cyan": "#21D6EF",
+      "coral": "#F19586",
+      "graphite": "#39383A",
+      "grey": "#6A686C",
+      "greyLight": "#CFCDD1",
+      "black": "#030303"
+    },
+    "series": ["#FCA702", "#21D6EF", "#F19586", "#A78BFA", "#7EE787", "#3B82F6"],
+    "radius": { "sm": 6, "md": 8, "lg": 10, "xl": 12, "pill": 9999 },
+    "font": { "heading": "Rubik", "body": "Poppins" },
+    "stroke": { "thin": 2, "normal": 4, "thick": 6 }
+  },
+  "visuals": {
+    "bar": { "barRadius": 6 },
+    "line": { "width": 5 },
+    "scatter": { "radius": 11 },
+    "table": { "radius": 12, "headerFill": "rgba(252,167,2,0.14)" },
+    "matrix": { "radius": 4 },
+    "block": { "radius": 12 },
+    "link": { "width": 5 }
+  }
+}

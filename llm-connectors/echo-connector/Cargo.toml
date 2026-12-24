@@ -1,0 +1,11 @@
+[package]
+name = "echo-connector"
+version = "0.1.0"
+edition = "2021"
+license-file = "../../LICENSE"
+publish = false
+description = "Test connector: needs no model or credits. Turns the prompt into a valid sample clip."
+
+[dependencies]
+connector-sdk = { path = "../../connector-sdk" }
+serde_json = "1"

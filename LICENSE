@@ -1,0 +1,86 @@
+Vlamaz Motion - Personal Use License
+
+Copyright (c) 2026 Vladyslav Mazurkevych. All rights reserved.
+
+This software and its associated files (the "Software") are the proprietary
+property of the copyright holder. The Software is made available for personal,
+non-commercial use only.
+
+You MAY:
+  - Use the Software privately, for your own personal, non-commercial
+    purposes (for example learning, testing and experimenting).
+  - Use output generated with the Software for ACADEMIC purposes (coursework,
+    teaching, research, theses, lectures, conference and classroom
+    presentations), provided that you have first replaced the copyright
+    holder's style with your own (see BRAND PROTECTION). Academic use is
+    non-commercial and does not include social media.
+
+You MAY NOT, without prior written permission from the copyright holder:
+  - Copy, reproduce, modify, adapt, or create derivative works of the Software.
+  - Share, distribute, publish, sublicense, lend, rent, or otherwise make the
+    Software available to any third party, in source or binary form.
+  - Sell the Software, or use it, in whole or in part, in any commercial
+    product, service, or activity.
+  - Publish, post, upload, broadcast or otherwise make public (including on
+    social media, video platforms, websites, paid courses or advertising) any
+    video, animation, image or other output generated with the Software,
+    except for the academic use allowed above.
+
+BRAND PROTECTION
+
+The personal brand of Vladyslav Mazurkevych consists of the Software's visual
+design, its motion language, its name (including "Vlamaz") and its logos. This
+expressly includes:
+  - the name "Vlamaz" and every logo and icon of the Software, including
+    app/public/logo.png, app/app-icon.png and the icons in
+    app/src-tauri/icons/;
+  - the color palette, series colors, typography choices, radii, strokes and
+    other visual design values defined in style-templates/vlamaz.json (the
+    "Vlamaz style"), as a whole identity, whether used from that file or
+    recreated elsewhere.
+Generic motion (common animation techniques such as easing, fades, slides and
+scaling) is not part of the brand and is not claimed as such.
+
+THE SOFTWARE GENERATES THE COPYRIGHT HOLDER'S BRAND. DO NOT USE IT TO MAKE YOUR
+OWN VIDEOS OR CONTENT IN HIS STYLE. Output produced with the copyright holder's
+built-in style carries his brand and must not be presented as your own work,
+your own brand, or the work of any other person or company.
+
+You may not imitate, remove or obscure the Software's branding, and you may not
+use the copyright holder's name, logo, visual design or motion language to
+promote yourself or anything else.
+
+If you change the style (your own visual design, motion language, name and logo
+replacing the copyright holder's), the output is yours to use for the academic
+purposes listed above. It still may not be posted to social media or used
+commercially. Changing the style never grants any right to copy, share or sell
+the Software itself.
+
+Any use beyond private use and the academic use described above requires
+prior written permission from the copyright holder.
+
+No rights are granted other than those expressly stated above. All other
+rights are reserved by the copyright holder.
+
+Third-party components bundled with or used by the Software (for example
+ffmpeg, Chromium, KaTeX and fonts) are not covered by this license. They remain
+under their own licenses, listed in THIRD-PARTY-NOTICES.txt.
+
+NO LIABILITY AND USE AT YOUR OWN RISK
+
+You use the Software entirely at your own risk. The Software and its output are
+provided "as is", experimental and without any guarantee. Neither the
+copyright holder nor the Software is responsible or liable for any damage,
+loss or harm of any kind that results from installing, running or relying on
+the Software or its output. This includes (without limitation) data loss,
+corrupted or lost files and projects, damage to your computer or accounts,
+costs of third-party services or AI model usage, errors in generated content,
+and lost time, profits or opportunities. You are solely responsible for
+backing up your work and for checking anything you create before you use it.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHOR BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

@@ -1,0 +1,43 @@
+Vlamaz Motion - third-party software
+============================================================
+
+Vlamaz Motion itself is proprietary, for personal use only (see LICENSE).
+The LICENSE does not apply to the third-party components below. Each one
+remains under its own license, and nothing in the Vlamaz Motion LICENSE
+restricts the rights those licenses give you.
+
+This file is the summary kept in the repository. The release build
+(scripts/build_app.sh) generates the full version that ships in the zip. It is
+produced from tools/tools.lock.json and includes the complete ffmpeg and
+Chromium license texts, so it cannot drift from what is actually bundled.
+
+-- Chromium (headless shell) 159.0.8154.112 --
+Used for:  rendering frames during video export.
+License:   BSD-3-Clause and third-party licenses (LICENSE.headless_shell,
+           included with the download).
+Source:    https://googlechromelabs.github.io/chrome-for-testing/
+Download:  https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/
+Bundled unmodified, as a separate program the app starts as a child process.
+
+-- ffmpeg --
+Used for:  encoding video during export.
+License:   GPL-3.0-or-later.
+Windows:   ffmpeg 9.1 "essentials" build by https://www.gyan.dev/ffmpeg/builds/
+           https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip
+Linux:     ffmpeg n9.1-56-ge31618adba, build by https://github.com/BtbN/FFmpeg-Builds
+           https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-23-12-40/ffmpeg-n9.1-56-ge31618adba-linux64-gpl-9.1.tar.xz
+Source:    https://ffmpeg.org/download.html#releases (ffmpeg 9.1 source)
+ffmpeg is shipped unmodified, as a separate program that the app starts as a
+child process. It is not linked into Vlamaz Motion. The corresponding source
+code is available from the link above. Its license text is included in the
+build as LICENSE (Windows) or LICENSE.txt (Linux).
+
+-- Also bundled in the app --
+KaTeX (MIT), https://katex.org
+Rubik, Poppins and Great Vibes fonts (SIL Open Font License 1.1), https://fonts.google.com
+
+-- Code dependencies --
+Rust dependencies (see Cargo.lock) are under permissive licenses only (MIT,
+Apache-2.0, BSD, Zlib, CC0-1.0, MPL-2.0, Unicode-3.0). This is enforced on
+every build by `cargo deny check licenses` (deny.toml). npm dependencies are
+listed in the pnpm lockfiles; their license texts ship with their packages.

@@ -1,0 +1,295 @@
+import { clamp01, ease, lerp, resolveEase, seg, stagger, type EaseFn, type EaseName } from "./ease";
+import { applyTheme, getStyle, type StyleTemplate } from "./theme";
+import { BASE_CSS } from "./css";
+import { finalizeComponents, reapplyLayout, focusRects, getFocus, listComponents, nudge, pickAt, resetComponents, setFocus, currentLayout } from "./components";
+
+export interface CameraKey {
+  /** Progress 0..1 through the clip (so the keyframes stretch with the duration). */
+  p: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface CameraRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Injected by the host before the SDK loads. */
+export interface MotionConfig {
+  width: number;
+  height: number;
+  /** Seconds. Overrides the scene's own duration (this is how stretching works). */
+  duration?: number;
+  /** Full props, overriding the scene's defaults. */
+  props?: Record<string, unknown>;
+  style?: StyleTemplate;
+  /** False = the clip has no camera slot. */
+  camera: boolean;
+}
+
+export interface Ctx<P = any> {
+  root: HTMLElement;
+  /** Canvas size in px. The root is exactly this large. */
+  W: number;
+  H: number;
+  /** Time in seconds and progress 0..1. */
+  t: number;
+  p: number;
+  duration: number;
+  props: P;
+  /** True when this clip has a camera slot. */
+  hasCamera: boolean;
+  /** Eased progress of the window [a,b] inside p. */
+  seg(a: number, b: number, e?: EaseName | EaseFn): number;
+  /** Staggered progress of item i of n inside reveal k. */
+  stagger(k: number, i: number, n: number, overlap?: number, e?: EaseName | EaseFn): number;
+  /** The camera rectangle now (null when there is no camera slot). */
+  camera: CameraRect | null;
+}
+
+export interface SceneDef<P = any, S = any> {
+  /** Default duration in seconds. The host may override it. */
+  duration: number;
+  /** All editable content: text, numbers, data, sizes, colors. */
+  props: P;
+  /** Camera slot keyframes. Ignored when the clip has no camera. */
+  camera?: CameraKey[];
+  /** Build the DOM once. Whatever it returns is passed to render as `state`. */
+  setup?(ctx: Ctx<P>): S;
+  /** Draw the state for ctx.t / ctx.p. Must be a pure function of time. */
+  render(ctx: Ctx<P>, state: S): void;
+}
+
+declare global {
+  interface Window {
+    __MOTION_CONFIG__?: MotionConfig;
+    __motion?: MotionHandle;
+  }
+}
+
+export interface MotionHandle {
+  ready: boolean;
+  duration: number;
+  props: unknown;
+  errors: string[];
+  seek(t: number): void;
+  cameraAt(t: number): CameraRect | null;
+  setProps(props: Record<string, unknown>): void;
+  setDuration(d: number): void;
+  components(): ReturnType<typeof listComponents>;
+}
+
+/** What the host draws around the selection: one box per focused item (`focus` is the first, kept for older hosts). */
+const focusInfo = () => {
+  const focuses = focusRects();
+  return { focus: focuses[0] ?? null, focuses };
+};
+const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+
+function post(msg: Record<string, unknown>) {
+  try {
+    window.parent?.postMessage({ source: "motion", ...msg }, "*");
+  } catch {
+    /* no parent */
+  }
+}
+
+export function cameraAt(keys: CameraKey[] | undefined, p: number): CameraRect | null {
+  if (!keys || keys.length === 0) return null;
+  const sorted = [...keys].sort((a, b) => a.p - b.p);
+  if (p <= sorted[0].p) return { x: sorted[0].x, y: sorted[0].y, w: sorted[0].w, h: sorted[0].h };
+  const last = sorted[sorted.length - 1];
+  if (p >= last.p) return { x: last.x, y: last.y, w: last.w, h: last.h };
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const a = sorted[i];
+    const b = sorted[i + 1];
+    if (p >= a.p && p <= b.p) {
+      const k = ease.inOut(clamp01((p - a.p) / Math.max(1e-9, b.p - a.p)));
+      return { x: lerp(a.x, b.x, k), y: lerp(a.y, b.y, k), w: lerp(a.w, b.w, k), h: lerp(a.h, b.h, k) };
+    }
+  }
+  return null;
+}
+
+/** FNV-1a. Used by the validator to check that the same time always renders the same DOM. */
+function fnv(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16);
+}
+
+let installed = false;
+
+function install() {
+  if (installed) return;
+  installed = true;
+  window.addEventListener("error", (e) => {
+    const msg = `${e.message} (${e.filename?.split("/").pop() ?? "clip"}:${e.lineno})`;
+    window.__motion?.errors.push(msg);
+    post({ type: "error", message: msg });
+  });
+  window.addEventListener("unhandledrejection", (e) => {
+    const msg = `unhandled rejection: ${String((e as PromiseRejectionEvent).reason)}`;
+    window.__motion?.errors.push(msg);
+    post({ type: "error", message: msg });
+  });
+}
+
+/** Register the clip. Call exactly once. */
+export function scene<P extends Record<string, unknown>, S>(def: SceneDef<P, S>): void {
+  install();
+  const cfg: MotionConfig = window.__MOTION_CONFIG__ ?? { width: 1920, height: 1080, camera: true };
+  const W = cfg.width;
+  const H = cfg.height;
+  const hasCamera = cfg.camera && !!def.camera && def.camera.length > 0;
+
+  document.documentElement.style.cssText = "margin:0;background:#000;";
+  document.body.style.cssText = "margin:0;overflow:hidden;";
+  if (!document.getElementById("mo-base-css")) {
+    const css = document.createElement("style");
+    css.id = "mo-base-css";
+    css.textContent = BASE_CSS;
+    document.head.appendChild(css);
+  }
+
+  let root = document.getElementById("mo-root") as HTMLElement | null;
+  if (!root) {
+    root = document.createElement("div");
+    root.id = "mo-root";
+    document.body.appendChild(root);
+  }
+  root.style.cssText = `position:relative;width:${W}px;height:${H}px;overflow:hidden;`;
+  applyTheme(cfg.style, root);
+
+  let duration = cfg.duration && cfg.duration > 0 ? cfg.duration : def.duration;
+  let props = { ...def.props, ...(cfg.props ?? {}) } as P;
+  let state: S | undefined;
+  let lastT = 0;
+  let cameraEl: HTMLElement | null = null;
+
+  const makeCtx = (t: number): Ctx<P> => {
+    const p = duration > 0 ? clamp01(t / duration) : 0;
+    return {
+      root: root!,
+      W,
+      H,
+      t,
+      p,
+      duration,
+      props,
+      hasCamera,
+      seg: (a, b, e) => seg(p, a, b, e),
+      stagger: (k, i, n, o, e) => stagger(k, i, n, o, e),
+      camera: hasCamera ? cameraAt(def.camera, p) : null,
+    };
+  };
+
+  const build = () => {
+    root!.innerHTML = "";
+    cameraEl = null;
+    if (hasCamera) {
+      cameraEl = document.createElement("div");
+      cameraEl.className = "mo-camera";
+      root!.appendChild(cameraEl);
+    }
+    resetComponents(root!, (props as Record<string, unknown>)._layout, W, H, (props as Record<string, unknown>)._groups);
+    state = def.setup ? def.setup(makeCtx(lastT)) : (undefined as S);
+    finalizeComponents();
+    setFocus(getFocus());
+    post({ type: "components", list: listComponents() });
+  };
+
+  const seek = (t: number) => {
+    lastT = Math.max(0, Math.min(t, duration));
+    const ctx = makeCtx(lastT);
+    if (cameraEl && ctx.camera) {
+      const r = ctx.camera;
+      cameraEl.style.cssText = `position:absolute;left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;`;
+    }
+    def.render(ctx, state as S);
+    reapplyLayout();
+    post({ type: "frame", t: lastT, camera: ctx.camera, ...focusInfo() });
+  };
+
+  const handle: MotionHandle = {
+    ready: false,
+    duration,
+    props,
+    errors: window.__motion?.errors ?? [],
+    seek,
+    components: () => listComponents(),
+    cameraAt: (t) => (hasCamera ? cameraAt(def.camera, duration > 0 ? clamp01(t / duration) : 0) : null),
+    setProps(next) {
+      props = { ...def.props, ...next } as P;
+      handle.props = props;
+      build();
+      seek(lastT);
+    },
+    setDuration(d) {
+      if (d > 0) {
+        duration = d;
+        handle.duration = d;
+        seek(Math.min(lastT, d));
+      }
+    },
+  };
+  window.__motion = handle;
+
+  const start = () => {
+    try {
+      build();
+      seek(0);
+      handle.ready = true;
+      post({
+        type: "ready",
+        duration,
+        props,
+        camera: hasCamera ? def.camera : null,
+        width: W,
+        height: H,
+      });
+    } catch (e) {
+      const msg = `setup failed: ${(e as Error)?.message ?? String(e)}`;
+      handle.errors.push(msg);
+      post({ type: "error", message: msg });
+    }
+  };
+
+  window.addEventListener("message", (ev) => {
+    const m = ev.data;
+    if (!m || m.target !== "motion") return;
+    try {
+      if (m.type === "seek") seek(Number(m.t) || 0);
+      else if (m.type === "props") handle.setProps(m.props ?? {});
+      else if (m.type === "duration") handle.setDuration(Number(m.duration));
+      else if (m.type === "hash") post({ type: "hash", id: m.id, hash: fnv(root!.innerHTML) });
+      else if (m.type === "focus") {
+        setFocus(Array.isArray(m.ids) ? m.ids.filter((x: unknown): x is string => typeof x === "string") : typeof m.id === "string" ? m.id : null);
+        post({ type: "frame", t: lastT, camera: cameraAt(def.camera, duration > 0 ? clamp01(lastT / duration) : 0), ...focusInfo() });
+      } else if (m.type === "components") post({ type: "components", list: listComponents() });
+      else if (m.type === "pick") post({ type: "picked", reqId: m.reqId, id: pickAt(Number(m.x) || 0, Number(m.y) || 0) });
+      else if (m.type === "nudge") {
+        if (nudge(String(m.id), { dx: num(m.dx), dy: num(m.dy), scale: num(m.scale), margin: num(m.margin) })) {
+          post({ type: "nudged", id: m.id, layout: currentLayout(), ...focusInfo() });
+        }
+      }
+    } catch (e) {
+      post({ type: "error", message: String((e as Error)?.message ?? e) });
+    }
+  });
+
+  // Fonts are embedded, but wait for them so the first frame is correct.
+  const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
+  if (fonts?.ready) fonts.ready.then(start, start);
+  else start();
+}
+
+export { resolveEase, getStyle };

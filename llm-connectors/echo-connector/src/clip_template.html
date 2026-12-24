@@ -1,0 +1,33 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Echo clip</title></head>
+<body>
+<script>
+Motion.scene({
+  duration: __DURATION__,
+  props: __PROPS__,
+  camera: __CAMERA__,
+  setup(ctx) {
+    const V = Motion.visual, p = ctx.props;
+    const landscape = ctx.W >= ctx.H;
+    const pad = Math.round(Math.min(ctx.W, ctx.H) * 0.06);
+    const camW = ctx.hasCamera && landscape ? 620 : 0;
+    const contentW = ctx.W - pad * 2 - camW;
+    const topOffset = ctx.hasCamera && !landscape ? 520 : 0;
+    const s = {};
+    s.title = V.title(ctx.root, { x: pad, y: pad + topOffset, w: contentW, text: p.title, sub: p.sub, size: landscape ? 88 : 72 });
+    s.bullets = V.bullets(ctx.root, { x: pad, y: pad + topOffset + (landscape ? 300 : 260), w: contentW, items: p.bullets, size: landscape ? 42 : 38 });
+    const chartY = pad + topOffset + (landscape ? 300 : 260) + p.bullets.length * (landscape ? 90 : 84) + 30;
+    const chartH = Math.max(260, ctx.H - chartY - pad);
+    s.chart = V.bar(ctx.root, { x: pad, y: chartY, w: contentW, h: chartH, labels: p.labels, values: p.values, title: p.chartTitle });
+    return s;
+  },
+  render(ctx, s) {
+    s.title.update(ctx.seg(0.02, 0.25));
+    s.bullets.update(ctx.seg(0.25, 0.6));
+    s.chart.update(ctx.seg(0.55, 0.95));
+  }
+});
+</script>
+</body>
+</html>

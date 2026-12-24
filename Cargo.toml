@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = [
+  "connector-sdk",
+  "llm-connectors/echo-connector",
+  "app/src-tauri",
+]
+# Personal connectors (anything else under llm-connectors/) are NOT members: they are
+# standalone projects, so nothing about them ever appears in this file or Cargo.lock.
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
