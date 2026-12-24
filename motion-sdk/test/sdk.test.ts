@@ -107,6 +107,116 @@ describe("scene runtime", () => {
     expect(document.querySelector(".mo-camera")).toBeNull();
   });
 
+  describe("camera slot as a component", () => {
+    const keys = [
+      { p: 0, x: 100, y: 100, w: 400, h: 300 },
+      { p: 1, x: 300, y: 100, w: 400, h: 300 },
+    ];
+    const run = async (config: Record<string, unknown> = {}) => {
+      const Motion = await load(config);
+      Motion.scene({ duration: 4, props: (config.props as any) ?? {}, camera: keys, render: () => {} });
+      await tick();
+      return window.__motion!;
+    };
+    const camEl = () => document.querySelector(".mo-camera") as HTMLElement;
+    const nudge = async (patch: Record<string, unknown>) => {
+      window.postMessage({ target: "motion", type: "nudge", id: "camera", ...patch }, "*");
+      await tick();
+    };
+
+    it("is the first component, with the look fields and no layer", async () => {
+      const m = await run();
+      const cam = m.components()[0];
+      expect([cam.id, cam.type, cam.movable]).toEqual(["camera", "camera", true]);
+      expect(cam.caps).toEqual(["radius", "borderColor", "borderWidth", "opacity"]);
+      expect(camEl().getAttribute("data-mo-c")).toBe("camera");
+      expect(camEl().style.zIndex).toBe("");
+      const off = await load({ camera: false });
+      off.scene({ duration: 4, props: {}, camera: keys, render: () => {} });
+      await tick();
+      expect(window.__motion!.components().some((c) => c.type === "camera")).toBe(false);
+    });
+
+    it("takes its look from the style template, with the old look as the fallback", async () => {
+      const base = { id: "t", name: "T", global: { palette: {}, radius: {}, font: { heading: "Rubik", body: "Poppins" } } };
+      await run({ style: { ...base, camera: { radius: 40, borderColor: "#112233", borderWidth: 7 } } });
+      const root = document.getElementById("mo-root")!;
+      expect(root.style.getPropertyValue("--cam-radius")).toBe("40px");
+      expect(root.style.getPropertyValue("--cam-border-width")).toBe("7px");
+      expect(root.style.getPropertyValue("--cam-border-color")).toBe("#112233");
+      await run({ style: base });
+      const plain = document.getElementById("mo-root")!;
+      expect(plain.style.getPropertyValue("--cam-radius")).toBe("var(--r-xl)");
+      expect(plain.style.getPropertyValue("--cam-border-width")).toBe("var(--stroke)");
+      expect(plain.style.getPropertyValue("--cam-border-color")).toBe("var(--accent)");
+      // junk in the template is ignored
+      await run({ style: { ...base, camera: { radius: "x", borderColor: "url(javascript:1)", borderWidth: -3 } } });
+      const bad = document.getElementById("mo-root")!;
+      expect(bad.style.getPropertyValue("--cam-radius")).toBe("var(--r-xl)");
+      expect(bad.style.getPropertyValue("--cam-border-color")).toBe("var(--accent)");
+      expect(bad.style.getPropertyValue("--cam-border-width")).toBe("0px");
+    });
+
+    it("moves and resizes with nudge, and cameraAt reports the placed box", async () => {
+      const m = await run();
+      expect(m.cameraAt(0)).toEqual({ x: 100, y: 100, w: 400, h: 300 });
+      await nudge({ dx: 50, dy: -20 });
+      expect(m.cameraAt(0)).toEqual({ x: 150, y: 80, w: 400, h: 300 });
+      expect(camEl().style.left).toBe("150px");
+      expect(camEl().style.top).toBe("80px");
+      // follows the keyframes, offset kept
+      expect(m.cameraAt(4)).toEqual({ x: 350, y: 80, w: 400, h: 300 });
+      await nudge({ scale: 2 });
+      const r = m.cameraAt(0)!;
+      expect([r.w, r.h]).toEqual([800, 600]);
+      expect(r.x + r.w / 2).toBeCloseTo(150 + 200);
+      expect(window.__motion!.components()[0].scale).toBe(2);
+    });
+
+    it("keeps the margin from the canvas edges", async () => {
+      const m = await run();
+      await nudge({ dx: -500, dy: -500, margin: 40 });
+      expect(m.cameraAt(0)).toEqual({ x: 40, y: 40, w: 400, h: 300 });
+      await nudge({ dx: 5000, dy: 5000 });
+      const r = m.cameraAt(0)!;
+      expect(r.x + r.w).toBe(1920 - 40);
+      expect(r.y + r.h).toBe(1080 - 40);
+    });
+
+    it("applies the stored layout and the user's look overrides", async () => {
+      const m = await run({ props: { _layout: { camera: { dx: 10, dy: 20 } }, _style: { camera: { radius: 90, borderWidth: 9, borderColor: "#ff0000", opacity: 0.5 } } } });
+      expect(m.cameraAt(0)).toEqual({ x: 110, y: 120, w: 400, h: 300 });
+      expect(camEl().style.borderRadius).toBe("90px");
+      expect(camEl().style.borderWidth).toBe("9px");
+      expect(camEl().style.borderColor).toBe("rgb(255, 0, 0)");
+      expect(camEl().style.opacity).toBe("0.5");
+      expect(m.components()[0].style).toMatchObject({ radius: 90, borderWidth: 9 });
+    });
+
+    it("cannot be put in a group", async () => {
+      const m = await run({ props: { _groups: { g: { name: "G", members: ["camera", "camera"] } } } });
+      expect(m.components().some((c) => c.type === "group")).toBe(false);
+    });
+
+    it("the frame and nudged messages carry the placed box", async () => {
+      const seen: any[] = [];
+      const on = (e: MessageEvent) => e.data?.source === "motion" && seen.push(e.data);
+      window.addEventListener("message", on);
+      const m = await run();
+      await nudge({ dx: 30 });
+      window.postMessage({ target: "motion", type: "seek", t: 0 }, "*");
+      await tick();
+      await tick(); // the frame the seek posts arrives one message later
+      window.removeEventListener("message", on);
+      void m;
+      // (earlier tests' scenes still listen on this window, so look for the message instead of taking the last)
+      const nudged = seen.find((x) => x.type === "nudged" && x.camera?.x === 130);
+      expect(nudged).toBeTruthy();
+      expect(nudged.cameraLook).toHaveProperty("radius");
+      expect(seen.some((x) => x.type === "frame" && x.camera?.x === 130 && x.cameraLook)).toBe(true);
+    });
+  });
+
   it("reports errors thrown by render instead of crashing the host", async () => {
     const Motion = await load();
     Motion.scene({ duration: 1, props: {}, render: () => { throw new Error("boom"); } });
@@ -280,7 +390,7 @@ describe("components", () => {
     scene(Motion);
     await tick();
     // authored at x=100: pushed right so its left edge is 150 px from the border
-    expect((document.querySelector('[data-mo-c="left"]') as HTMLElement).style.translate).toBe("50px 0px");
+    expect((document.querySelector('[data-mo-c="left"]') as HTMLElement).style.translate).toBe("50px");
 
     const big = await load({ props: { _layout: { left: { dx: 0, dy: 0, scale: 4, margin: 400 } } } });
     scene(big);
@@ -296,6 +406,154 @@ describe("components", () => {
     const c = window.__motion!.components().find((x) => x.id === "intro")!;
     expect(c.scale).toBe(4);
     expect(c.margin).toBe(400);
+  });
+
+  describe("style overrides and layer order", () => {
+    const el = (id: string) => document.querySelector(`[data-mo-c="${id}"]`) as HTMLElement;
+    const info = (id: string) => window.__motion!.components().find((c) => c.id === id)!;
+
+    it("changes a block's text and size through the visual so the link follows", async () => {
+      const Motion = await load({ props: { _style: { left: { text: "Edited *word*", w: 400, h: 120 } } } });
+      scene(Motion);
+      await tick();
+      expect(el("left").textContent).toBe("Edited word");
+      expect(el("left").querySelector(".mo-hl")?.textContent).toBe("word");
+      // 100 + 400 wide: the arrow now starts further right than with the authored 200 px
+      expect(Number(document.querySelector("line")!.getAttribute("x1"))).toBeGreaterThan(500);
+    });
+
+    it("applies colors, border, radius, padding and keeps them after a render rewrites the style", async () => {
+      const Motion = await load({ props: { _style: { left: { bg: "#112233", borderColor: "#ff0000", borderWidth: 6, radius: 30, padX: 20, padY: 10, color: "#00ff00" } } } });
+      scene(Motion);
+      await tick();
+      const e = el("left");
+      expect(e.style.background).toContain("rgb(17, 34, 51)");
+      expect(e.style.borderTopColor || e.style.borderColor).toContain("rgb(255, 0, 0)");
+      expect(e.style.borderWidth).toBe("6px");
+      expect(e.style.borderRadius).toBe("30px");
+      expect(e.style.paddingLeft).toBe("20px");
+      expect(e.style.paddingTop).toBe("10px");
+      expect(e.style.color).toContain("rgb(0, 255, 0)");
+      e.style.cssText = "position:absolute;left:100px;top:300px;";
+      window.__motion!.seek(1);
+      expect(e.style.borderRadius).toBe("30px");
+    });
+
+    it("opacity multiplies what the clip animates instead of freezing it", async () => {
+      const Motion = await load({ props: { _style: { intro: { opacity: 0.5 } } } });
+      Motion.scene({
+        duration: 4,
+        props: {},
+        setup: (ctx) => Motion.visual.text(ctx.root, { name: "intro", x: 0, y: 0, text: "Hi" }),
+        render: (ctx, v) => v.update(ctx.p),
+      });
+      await tick();
+      window.__motion!.seek(4);
+      expect(Number(el("intro").style.opacity)).toBeCloseTo(0.5, 2);
+      window.__motion!.seek(0);
+      expect(Number(el("intro").style.opacity)).toBe(0);
+      window.__motion!.seek(2);
+      const mid = Number(el("intro").style.opacity);
+      expect(mid).toBeGreaterThan(0);
+      expect(mid).toBeLessThan(0.5);
+    });
+
+    it("animate off: hidden before its start, whole from the moment it starts", async () => {
+      const mk = async (animate: boolean | undefined) => {
+        const Motion = await load({ props: { _style: { intro: animate === undefined ? {} : { animate } } } });
+        Motion.scene({
+          duration: 4,
+          props: {},
+          setup: (ctx) => Motion.visual.text(ctx.root, { name: "intro", x: 0, y: 0, text: "Hi" }),
+          render: (ctx, v) => v.update(ctx.seg(0.25, 0.75)),
+        });
+        await tick();
+        const at = (t: number) => {
+          window.__motion!.seek(t);
+          return Number(el("intro").style.opacity);
+        };
+        return { before: at(0.5), mid: at(2), after: at(3.5) };
+      };
+      const scripted = await mk(undefined);
+      expect(scripted.mid).toBeGreaterThan(0);
+      expect(scripted.mid).toBeLessThan(1);
+      const off = await mk(false);
+      expect(off).toEqual({ before: 0, mid: 1, after: 1 });
+      // `true` is not stored: "as the script sets it" is the absence of the override
+      const on = await mk(true);
+      expect(on.mid).toBeLessThan(1);
+      const Motion = await load({ props: { _style: { "link-1": { animate: false } } } });
+      scene(Motion);
+      await tick();
+      expect(info("link-1").caps).not.toContain("animate");
+    });
+
+    it("ignores unknown fields, bad colors, absurd numbers and fields a type does not support", async () => {
+      const Motion = await load({ props: { _style: { left: { bg: "url(x)", borderColor: "red;x", radius: 1e9, opacity: 9, evil: 1 }, link: 1, "link-1": { bg: "#fff", color: "#abcdef" } } } });
+      scene(Motion);
+      await tick();
+      expect(el("left").style.background).not.toContain("url");
+      expect(info("left").style).toMatchObject({ radius: 400, opacity: 1 });
+      expect(info("left").style).not.toHaveProperty("evil");
+      expect(info("left").style).not.toHaveProperty("bg");
+      // links only take color and opacity
+      expect((el("link-1") as unknown as HTMLElement).style.background).toBe("");
+      expect(info("link-1").caps).toEqual(["color", "opacity"]);
+    });
+
+    it("reports what each component supports", async () => {
+      const Motion = await load();
+      scene(Motion);
+      await tick();
+      expect(info("left").caps).toEqual(expect.arrayContaining(["text", "color", "bg", "borderColor", "padX", "w", "h"]));
+      expect(info("intro").caps).toEqual(expect.arrayContaining(["text", "fontSize", "align"]));
+      expect(info("intro").caps).not.toContain("h");
+      // the authored text, with its highlight marks, is what the editor shows
+      expect(info("left").content).toBe("A");
+      expect(info("link-1").content).toBeUndefined();
+    });
+
+    it("_order sets z-order, and picking follows it", async () => {
+      const Motion = await load({ props: { _order: ["block-2", "left", "ghost"] } });
+      scene(Motion);
+      await tick();
+      expect(Number(el("block-2").style.zIndex)).toBeLessThan(Number(el("left").style.zIndex));
+      expect(el("intro").style.zIndex).toBe("");
+      const back = await load({ props: { _order: ["left", "block-2"] } });
+      scene(back);
+      await tick();
+      expect(Number(el("left").style.zIndex)).toBeLessThan(Number(el("block-2").style.zIndex));
+    });
+
+    it("a group's members share the group's slot", async () => {
+      const Motion = await load({ props: { _groups: { g1: { name: "Pair", members: ["left", "block-2"] } }, _order: ["g1", "intro", "left", "block-2"] } });
+      scene(Motion);
+      await tick();
+      // the group is at the back, `intro` in front of both members
+      expect(Number(el("intro").style.zIndex)).toBeGreaterThan(Number(el("left").style.zIndex));
+      expect(Number(el("intro").style.zIndex)).toBeGreaterThan(Number(el("block-2").style.zIndex));
+      expect(Number(el("left").style.zIndex)).toBeLessThan(Number(el("block-2").style.zIndex));
+    });
+
+    it("a custom element takes box styles, and its text when it is a leaf", async () => {
+      const Motion = await load({ props: { _style: { note: { text: "Changed", bg: "#101010", w: 300 } } } });
+      Motion.scene({
+        duration: 2,
+        props: {},
+        setup: (ctx) => {
+          const d = document.createElement("div");
+          d.style.cssText = "position:absolute;left:10px;top:10px;";
+          d.textContent = "Original";
+          ctx.root.appendChild(d);
+          Motion.component(d, { name: "note" });
+        },
+        render: () => {},
+      });
+      await tick();
+      expect(el("note").textContent).toBe("Changed");
+      expect(el("note").style.width).toBe("300px");
+      expect(info("note").caps).toContain("text");
+    });
   });
 
   describe("groups", () => {
@@ -330,8 +588,8 @@ describe("components", () => {
       await tick();
       // left grows to 50..350 around its own centre, so the union spans 50..900 (centre 475):
       // left (centre 200) moves by (2-1)*(200-475) = -275 and block-2 (centre 800) by +325
-      expect(el("left").style.translate).toBe("-275px 0px");
-      expect(el("block-2").style.translate).toBe("325px 0px");
+      expect(el("left").style.translate).toBe("-275px");
+      expect(el("block-2").style.translate).toBe("325px");
       expect(Number(el("left").style.scale)).toBeCloseTo(3);
       expect(Number(el("block-2").style.scale)).toBeCloseTo(2);
     });
@@ -341,8 +599,8 @@ describe("components", () => {
       scene(Motion);
       await tick();
       // the group starts at x=100, so it is pushed right by 50 to leave 150 px
-      expect(el("left").style.translate).toBe("50px 0px");
-      expect(el("block-2").style.translate).toBe("50px 0px");
+      expect(el("left").style.translate).toBe("50px");
+      expect(el("block-2").style.translate).toBe("50px");
     });
 
     it("nudging a group live changes all members and reports the group in the layout", async () => {
@@ -464,16 +722,16 @@ describe("components", () => {
       expect(info("diagram")).toMatchObject({ type: "custom", name: "diagram", members: ["diagram.part-1", "diagram.part-2", "diagram.part-3"] });
       expect(info("diagram.part-2")).toMatchObject({ type: "part", group: "diagram", local: true, parentScale: 2, dx: 10 });
       // the figure carries the move and the size, the part only its own local offset
-      expect(el("diagram").style.translate).toBe("100px 0px");
+      expect(el("diagram").style.translate).toBe("100px");
       expect(el("diagram").style.scale).toBe("2");
       expect(el("diagram.part-1").style.translate).toBe("");
-      expect(el("diagram.part-2").style.translate).toBe("10px 0px");
+      expect(el("diagram.part-2").style.translate).toBe("10px");
       // a part can be nudged, never given a margin, and cannot join a user group
       window.postMessage({ target: "motion", type: "nudge", id: "diagram.part-1", dx: 4, dy: 4, margin: 300 }, "*");
       await tick();
       expect(el("diagram.part-1").style.translate).toBe("4px 4px");
       expect(info("diagram.part-1").margin).toBe(300);
-      expect(el("diagram").style.translate).toBe("100px 0px");
+      expect(el("diagram").style.translate).toBe("100px");
     });
 
     it("parts: false, one child, and too many children give a single component", async () => {
@@ -498,7 +756,7 @@ describe("components", () => {
       });
       await tick();
       expect(info("g1").members).toEqual(["fig", "block-1"]);
-      expect(el("fig").style.translate).toBe("50px 0px");
+      expect(el("fig").style.translate).toBe("50px");
       expect(el("fig.part-1").style.translate).toBe("");
     });
 
@@ -529,7 +787,7 @@ describe("components", () => {
       );
       await tick();
       window.__motion!.seek(1);
-      expect(node!.style.translate).toBe("30px 0px");
+      expect(node!.style.translate).toBe("30px");
       expect(node!.style.scale).toBe("2");
     });
 

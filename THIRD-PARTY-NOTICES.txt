@@ -32,6 +32,17 @@ child process. It is not linked into Vlamaz Motion. The corresponding source
 code is available from the link above. Its license text is included in the
 build as LICENSE (Windows) or LICENSE.txt (Linux).
 
+-- whisper.cpp --
+Used for:  turning speech into text for dictation (microphone button in prompt boxes).
+License:   MIT.
+Windows:   whisper.cpp release b5907 (whisper-bin-x64.zip)
+           https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip
+Source:    https://github.com/ggml-org/whisper.cpp
+Shipped unmodified, as a separate program the app starts as a child process
+(only whisper-cli and its libraries are kept). Speech models are not bundled:
+the user downloads them from https://huggingface.co/ggerganov/whisper.cpp
+(OpenAI Whisper weights, MIT) and they are checked against pinned SHA-256 hashes.
+
 -- Also bundled in the app --
 KaTeX (MIT), https://katex.org
 Rubik, Poppins and Great Vibes fonts (SIL Open Font License 1.1), https://fonts.google.com

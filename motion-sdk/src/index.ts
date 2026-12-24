@@ -1,13 +1,15 @@
 import { clamp01, ease, lerp, seg, stagger } from "./ease";
 import { cameraAt, scene } from "./runtime";
 import { getStyle, series } from "./theme";
-import { register, registerElement } from "./components";
+import { applyAnimate, overrideOpts, register, registerElement } from "./components";
 import * as v from "./visuals";
 
 /** Every visual becomes a Component: it gets an id, can be listed, highlighted, picked and moved. */
 function tracked<O extends { name?: string }, R extends v.Visual>(type: string, fn: (parent: HTMLElement, o: O) => R): (parent: HTMLElement, o: O) => R {
   return (parent, o) => {
-    const vis = fn(parent, o);
+    // the user's text / font size / block size (props._style) go into the visual's own options
+    const vis = fn(parent, overrideOpts(type, o ?? ({} as O)));
+    applyAnimate(type, o ?? {}, vis);
     register(type, (o ?? {}) as Record<string, unknown>, vis);
     return vis;
   };

@@ -107,7 +107,7 @@ pub fn list(root: &Path) -> Vec<ProjectSummary> {
             clip_count,
         });
     }
-    out.sort_by(|a, b| b.updated.cmp(&a.updated));
+    out.sort_by_key(|p| std::cmp::Reverse(p.updated));
     out
 }
 
@@ -166,24 +166,115 @@ pub fn ensure_video_container(path: &Path) -> Result<(), String> {
 }
 
 const VIDEO_EXT: &[&str] = &["mp4", "mov", "mkv", "webm", "m4v"];
+const AUDIO_EXT: &[&str] = &["mp3", "wav", "ogg", "m4a", "aac", "flac", "opus"];
 
-/// Copies a user-chosen video into `assets/camera.<ext>`. Returns the relative path.
-pub fn import_video(root: &Path, project: &str, src: &Path) -> Result<String, String> {
+/// A sound effect must look like audio (or an audio-only video container), like `ensure_video_container` for videos.
+fn ensure_audio_container(path: &Path) -> Result<(), String> {
+    use std::io::Read;
+    let mut head = [0u8; 12];
+    let n = std::fs::File::open(path)
+        .and_then(|mut f| f.read(&mut head))
+        .map_err(|e| format!("cannot read the sound: {e}"))?;
+    let head = &head[..n];
+    let ok = head.starts_with(b"ID3")
+        || head.starts_with(b"OggS")
+        || head.starts_with(b"fLaC")
+        || (head.starts_with(b"RIFF") && head.len() >= 12 && &head[8..12] == b"WAVE")
+        || (head.len() >= 2 && head[0] == 0xFF && head[1] & 0xE0 == 0xE0)
+        || (head.len() >= 8 && &head[4..8] == b"ftyp")
+        || (head.len() >= 8 && &head[4..8] == b"M4A ");
+    if ok {
+        Ok(())
+    } else {
+        Err("this file is not a sound (mp3, wav, ogg, m4a, aac, flac or opus expected)".into())
+    }
+}
+
+/// The library folders of a project, one per kind. Anything else is refused.
+fn library_dir(kind: &str) -> Result<&'static str, String> {
+    match kind {
+        "camera" => Ok("assets/library/camera"),
+        "effect" => Ok("assets/library/effect"),
+        "video" => Ok("assets/library/video"),
+        _ => Err("unknown library folder".into()),
+    }
+}
+
+/// Copies a user-chosen file into the project's library (`assets/library/<kind>/`) under a safe, unused name.
+/// Cameras and videos must be videos, effects must be sounds. Returns the relative path.
+pub fn import_library_file(
+    root: &Path,
+    project: &str,
+    kind: &str,
+    src: &Path,
+) -> Result<String, String> {
+    let dir = library_dir(kind)?;
     let ext = src
         .extension()
         .and_then(|e| e.to_str())
         .map(|e| e.to_lowercase())
-        .filter(|e| VIDEO_EXT.contains(&e.as_str()))
-        .ok_or("unsupported video type (use mp4, mov, mkv, webm or m4v)")?;
+        .ok_or("this file has no extension")?;
+    if kind == "effect" {
+        if !AUDIO_EXT.contains(&ext.as_str()) {
+            return Err(
+                "unsupported sound type (use mp3, wav, ogg, m4a, aac, flac or opus)".into(),
+            );
+        }
+    } else if !VIDEO_EXT.contains(&ext.as_str()) {
+        return Err("unsupported video type (use mp4, mov, mkv, webm or m4v)".into());
+    }
     if !src.is_file() {
         return Err("not a file".into());
     }
-    ensure_video_container(src)?;
-    let rel = format!("assets/camera.{ext}");
+    if kind == "effect" {
+        ensure_audio_container(src)?;
+    } else {
+        ensure_video_container(src)?;
+    }
+    let stem: String = src
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .trim_matches('-')
+        .chars()
+        .take(40)
+        .collect();
+    let stem = if stem.is_empty() {
+        kind.to_string()
+    } else {
+        stem
+    };
+    let mut rel = format!("{dir}/{stem}.{ext}");
+    let mut n = 2;
+    while safe_join(root, project, &rel)?.exists() {
+        rel = format!("{dir}/{stem}-{n}.{ext}");
+        n += 1;
+    }
     let dest = safe_join(root, project, &rel)?;
     std::fs::create_dir_all(dest.parent().unwrap()).map_err(|e| e.to_string())?;
     std::fs::copy(src, &dest).map_err(|e| e.to_string())?;
     Ok(rel)
+}
+
+/// Deletes one library file. Only files inside `assets/library/` can be removed this way.
+pub fn remove_library_file(root: &Path, project: &str, rel: &str) -> Result<(), String> {
+    if !rel.starts_with("assets/library/") {
+        return Err("only library files can be removed".into());
+    }
+    let p = safe_join(root, project, rel)?;
+    if p.is_file() {
+        std::fs::remove_file(&p).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -258,18 +349,77 @@ mod tests {
     }
 
     #[test]
-    fn video_import_checks_extension() {
+    fn library_import_checks_extension_and_kind() {
         let d = tempfile::tempdir().unwrap();
         create(d.path(), "p1").unwrap();
         let exe = d.path().join("evil.exe");
         std::fs::write(&exe, b"x").unwrap();
-        assert!(import_video(d.path(), "p1", &exe).is_err());
+        assert!(import_library_file(d.path(), "p1", "camera", &exe).is_err());
         let mp4 = d.path().join("me.MP4");
         std::fs::write(&mp4, b"\0\0\0\x20ftypisom").unwrap();
         assert_eq!(
-            import_video(d.path(), "p1", &mp4).unwrap(),
-            "assets/camera.mp4"
+            import_library_file(d.path(), "p1", "camera", &mp4).unwrap(),
+            "assets/library/camera/me.mp4"
         );
+        // the same name again gets a number instead of overwriting
+        assert_eq!(
+            import_library_file(d.path(), "p1", "camera", &mp4).unwrap(),
+            "assets/library/camera/me-2.mp4"
+        );
+        // a video is not a sound effect and an unknown folder is refused
+        assert!(import_library_file(d.path(), "p1", "effect", &mp4).is_err());
+        assert!(import_library_file(d.path(), "p1", "../x", &mp4).is_err());
+    }
+
+    #[test]
+    fn library_import_sanitizes_the_file_name() {
+        let d = tempfile::tempdir().unwrap();
+        create(d.path(), "p1").unwrap();
+        let odd = d.path().join("my vid (final) é.mov");
+        std::fs::write(&odd, b"\0\0\0\x20ftypqt  ").unwrap();
+        let rel = import_library_file(d.path(), "p1", "video", &odd).unwrap();
+        assert!(
+            rel.starts_with("assets/library/video/my-vid--final"),
+            "{rel}"
+        );
+        assert!(rel.ends_with(".mov"));
+        assert!(rel.is_ascii());
+    }
+
+    #[test]
+    fn effects_must_be_sounds() {
+        let d = tempfile::tempdir().unwrap();
+        create(d.path(), "p1").unwrap();
+        let wav = d.path().join("pop.wav");
+        std::fs::write(&wav, b"RIFF\0\0\0\0WAVEfmt ").unwrap();
+        assert_eq!(
+            import_library_file(d.path(), "p1", "effect", &wav).unwrap(),
+            "assets/library/effect/pop.wav"
+        );
+        let fake = d.path().join("fake.mp3");
+        std::fs::write(&fake, b"ffconcat version 1.0").unwrap();
+        assert!(import_library_file(d.path(), "p1", "effect", &fake)
+            .unwrap_err()
+            .contains("not a sound"));
+    }
+
+    #[test]
+    fn only_library_files_can_be_removed() {
+        let d = tempfile::tempdir().unwrap();
+        create(d.path(), "p1").unwrap();
+        let mp4 = d.path().join("a.mp4");
+        std::fs::write(&mp4, b"\0\0\0\x20ftypisom").unwrap();
+        let rel = import_library_file(d.path(), "p1", "camera", &mp4).unwrap();
+        let abs = safe_join(d.path(), "p1", &rel).unwrap();
+        assert!(abs.is_file());
+        remove_library_file(d.path(), "p1", &rel).unwrap();
+        assert!(!abs.exists());
+        // already gone is fine; anything outside the library is refused
+        remove_library_file(d.path(), "p1", &rel).unwrap();
+        std::fs::write(d.path().join("p1/project.json"), "{}").unwrap();
+        assert!(remove_library_file(d.path(), "p1", "project.json").is_err());
+        assert!(remove_library_file(d.path(), "p1", "assets/library/../../project.json").is_err());
+        assert!(d.path().join("p1/project.json").is_file());
     }
 
     #[test]
@@ -278,7 +428,7 @@ mod tests {
         create(d.path(), "p1").unwrap();
         let fake = d.path().join("playlist.mp4");
         std::fs::write(&fake, "ffconcat version 1.0\nfile 'x'\n").unwrap();
-        assert!(import_video(d.path(), "p1", &fake)
+        assert!(import_library_file(d.path(), "p1", "camera", &fake)
             .unwrap_err()
             .contains("not a video"));
         let webm = d.path().join("w.webm");

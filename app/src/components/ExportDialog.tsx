@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label, Segmented } from "@/components/ui/form";
 import { useT } from "@/i18n";
+import { cameraRuns, exportCamera } from "@/lib/camera";
 import { buildClipDocument, type ClipConfig } from "@/lib/clip";
 import { SDK_JS, useStore } from "@/lib/store";
 import { exportApi, pickFolder, type ExportClipArg, type ExportProgress } from "@/lib/tauri";
@@ -40,7 +41,7 @@ export function ExportDialog() {
 
   const selected = project.clips.find((c) => c.id === selectedId) ?? null;
   const canvas = CANVAS[project.aspect];
-  const cameraAvailable = project.cameraEnabled && !!project.cameraVideo;
+  const cameraAvailable = project.cameraEnabled && cameraRuns(project.clips, project.library).length > 0;
   const notReady = project.clips.filter((c) => c.current < 0 || c.status === "running" || c.status === "queued" || c.status === "retrying" || c.status === "validating");
 
   useEffect(() => {
@@ -76,7 +77,8 @@ export function ExportDialog() {
       const starts = clipStarts(project.clips);
       const withCamera = mode === "camera" && cameraAvailable;
       const args: ExportClipArg[] = [];
-      for (const c of clips) {
+      const cam = exportCamera(project.clips, project.library, clips);
+      for (const [ci, c] of clips.entries()) {
         const html = await getClipHtml(c);
         if (!html) throw new Error(t("export.errNoContent", { name: c.name }));
         const cfg: ClipConfig = {
@@ -88,7 +90,7 @@ export function ExportDialog() {
           camera: project.cameraEnabled && c.cameraOn,
         };
         // Start is the clip's time on the *project* timeline, so the camera video lines up with the voice.
-        args.push({ doc: buildClipDocument(html, cfg, SDK_JS), duration: c.durationSec, start: starts[project.clips.findIndex((x) => x.id === c.id)], camera_on: project.cameraEnabled && c.cameraOn });
+        args.push({ doc: buildClipDocument(html, cfg, SDK_JS), duration: c.durationSec, start: starts[project.clips.findIndex((x) => x.id === c.id)], camera_on: project.cameraEnabled && c.cameraOn, camera: withCamera ? cam.perClip[ci] : null });
       }
       const suffix = scope === "selected" && selected ? `-${slug(selected.name)}` : "";
       const out = await exportApi.run(
@@ -96,8 +98,7 @@ export function ExportDialog() {
           project: project.id,
           fileName: `${fileName.trim() || "export"}${suffix}`,
           outDir,
-          cameraRel: withCamera ? project.cameraVideo : null,
-          params: { clips: args, fps, width: canvas.w, height: canvas.h, scale, with_camera: withCamera },
+          params: { clips: args, fps, width: canvas.w, height: canvas.h, scale, with_camera: withCamera, audio: withCamera ? cam.audio : [] },
         },
         setProgress,
       );

@@ -2,6 +2,8 @@ import { FolderOpen, KeyRound, RefreshCw, RotateCcw, ShieldAlert, Trash2 } from 
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { AudioSettings } from "@/components/AudioSettings";
+import { Block } from "@/components/ui/block";
 import { Badge, Input, Label } from "@/components/ui/form";
 import { LanguagePicker } from "@/components/LanguagePicker";
 import { useT } from "@/i18n";
@@ -9,21 +11,6 @@ import { useStore } from "@/lib/store";
 import { api, pickFolder } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import type { ConnectorInfo } from "@/lib/types";
-
-function Block({ title, desc, children, actions }: { title: string; desc?: string; children: React.ReactNode; actions?: React.ReactNode }) {
-  return (
-    <section className="rounded-xl border border-border">
-      <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3">
-        <div>
-          <h3 className="font-heading text-sm font-semibold">{title}</h3>
-          {desc && <p className="mt-0.5 text-xs text-subtle">{desc}</p>}
-        </div>
-        {actions}
-      </div>
-      <div className="p-4">{children}</div>
-    </section>
-  );
-}
 
 function ConnectorCard({ c }: { c: ConnectorInfo }) {
   const t = useT();
@@ -227,7 +214,7 @@ function ExportFolderRow() {
   );
 }
 
-type SettingsTab = "general" | "connectors";
+type SettingsTab = "general" | "connectors" | "audio";
 
 export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const t = useT();
@@ -245,6 +232,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
   const tabs: { id: SettingsTab; label: string }[] = [
     { id: "general", label: t("settings.tabGeneral") },
     { id: "connectors", label: t("settings.tabConnectors") },
+    { id: "audio", label: t("settings.tabAudio") },
   ];
 
   return (
@@ -342,6 +330,8 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             </p>
           </Block>
             </>
+          ) : tab === "audio" ? (
+            <AudioSettings />
           ) : (
           <Block
             title={t("settings.connectors")}

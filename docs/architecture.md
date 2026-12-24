@@ -91,7 +91,7 @@ To keep animations and sizes intact: `reapplyLayout()` runs after every `render`
 
 ## 7. Style templates
 
-One JSON file per template in `style-templates/`: global values plus a section per **Visual**.
+One JSON file per template in `style-templates/`: global values, the look of the **Camera slot** (`camera`: corner radius, border color and width; left out = the global `xl` radius, the accent color and the normal stroke), plus a section per **Visual**.
 
 ```json
 {
@@ -105,6 +105,7 @@ One JSON file per template in `style-templates/`: global values plus a section p
     "radius": { "sm": 4, "md": 6, "lg": 8, "xl": 12, "pill": 9999 },
     "font": { "heading": "Rubik", "body": "Poppins" }
   },
+  "camera": { "radius": 40, "borderColor": "#FCA702", "borderWidth": 4 },
   "visuals": { "histogram": { "barRadius": 4 }, "table": { "headerFill": "surface" } }
 }
 ```
@@ -164,10 +165,10 @@ A revision can target one component: the revise prompt then carries a `COMPONENT
 
 ```
 projects/<name>/
-├── project.json        aspect, frame rate, style, camera setting, clip order, durations, modes
+├── project.json        aspect, frame rate, style, camera setting, library list, clip order, durations, modes, camera takes
 ├── clips/<id>/         current clip html + props
 ├── history/<n>-<timestamp>/   one folder per Batch, holding the Versions it created
-├── assets/             uploaded Camera video
+├── assets/library/     the Library: camera/, effect/ and video/ (files copied in on upload)
 ├── renders/            exported mp4 files
 ```
 
@@ -198,7 +199,20 @@ This is the editor. With no project open, the Welcome screen (11.1) is shown ins
 - `+` between clips and at the end opens a popup: prompt, **Prompt mode**, duration (fixed, or **Auto duration**), camera switch.
 - A pasted long script opens the **Plan** popup. With **Auto plan** it skips straight to generation.
 - Camera controls appear only while the **Project** camera is on. The camera video is placed over the preview using the slot rectangle the clip reports.
+- **My elements** (11.4): the button under the left panel slides the **Library** up over the generate panel.
 - **Process tab**: every job and export with status (queued, running, validating, retrying, done, failed, cancelled), elapsed time, connector, progress line, redacted live log, and cancel/retry.
+
+### 11.4 Library and camera videos
+
+**Library** (`project.library`, one `LibraryItem` per file: `kind` camera, effect or video, a project-relative `file` under `assets/library/<kind>/`, `durationSec`, and for effects `usage` and `effect` text). Files are copied in by the backend (`project_import_library`: extension and container are checked, the name is made safe and unique, effects must be audio), from the Upload button (file dialog) or by dropping files from the file manager onto the open panel (Tauri's window-level drop event, filtered to the panel's rectangle). Removing an item deletes its file and its camera takes, and clears the undo history because older snapshots would name a file that is gone. Items of older projects have `durationSec: 0` and are measured with a hidden media element when the project opens.
+
+Dragging a card from the Cameras tab is pointer based, not HTML5 drag and drop: with the window-level file drop on, WebView2 does not deliver HTML5 drag events inside the page. The ghost is a portal and the drop target is any element with `data-cam-clip`, found with `elementFromPoint`.
+
+**Camera take** (`clip.cameraTake`: `itemId`, `inSec`/`outSec` for the **Trim**, `zoom`/`cx`/`cy` for the **Crop**). `lib/camera.ts` turns the clips into **runs**: a take starts at its clip and plays for its trimmed length, cut at the next clip that has a take and at the end of the timeline. Nothing is stored for the clips a run passes through, so moving, deleting or stretching clips needs no bookkeeping. `clipCameras` says what each clip shows (source start, length), `takesInTheWay` finds the later takes a new video would cut off (the "replace them?" question), and `exportCamera` builds the export arguments.
+
+**Crop maths.** The video covers the slot (`max(fw/vw, fh/vh)`), is enlarged by `zoom` and placed so (`cx`, `cy`), in the video's own 0..1 coordinates, sits at the slot's centre as far as the edges allow, so no strip is ever empty. `cropBox` (TypeScript, used by the preview and the popup) and `CAM_HELPER` (JavaScript injected into the export page) are two copies of the same arithmetic; a Rust test pins the expressions.
+
+**Popup** (`CameraDialog`): step 1 picks a Cameras item (or uploads one), step 2 shows the video in the slot's shape (drag to move, slider or wheel to zoom) over a length line with a handle for each end of the **Trim**. The slot's shape is taken from the clip's own `camera` component when it has been generated, else 4:3. A drop on a clip that already shows a video asks first and then jumps to step 2. Accepting with a video that runs into later takes asks whether to replace them; "no" keeps them and the video stops there. Setting a take switches the clip's camera on. The old project-wide `cameraVideo` is migrated on load into a library item and a take on the first clip (which then runs through every clip, as before).
 
 ### 11.1 Welcome screen
 
@@ -235,7 +249,7 @@ Preview runs in the system webview ([ADR 0003](adr/0003-preview-in-the-system-we
 
 1. For each frame at the project's 30 or 60 fps, the exporter calls `seek(t)` in the isolated page and captures the frame at the **Aspect preset** size (1920×1080, 1080×1080 or 1080×1920; 4K for horizontal).
 2. Frames are piped to ffmpeg, which encodes H.264 mp4.
-3. **Animation with camera** (available only when a **Camera video** is attached): the camera video is decoded in step with the timeline, cropped to the slot rectangle of that frame, masked with the template's corner radius and placed over the animation. The voice audio of the camera video is muxed in. Clips with the camera switch off show no video, and the audio continues.
+3. **Animation with camera** (available only when a **Camera video** is placed on a clip): for each clip the UI sends the video it shows, already cut to that clip (`src_start`, `length`) with its **Crop**. The video is decoded from `src_start`, each frame is drawn inside the slot (`.mo-camera`, which the SDK has placed and styled: corner radius, border, the user's move and size), and past the end of the video the slot is hidden. The sound is mixed separately: the UI sends one stretch per run, ffmpeg places each with `adelay` and sums them with `amix` (`normalize=0`, the stretches never overlap), and a video without a sound track is skipped. Clips with the camera switch off show no video, and the sound continues.
 4. **Animation only**: the same pipeline without the camera layer. The output is opaque.
 
 "Export" renders the whole timeline into `renders/`. "Export this clip" renders one clip. Transitions are plain cuts.

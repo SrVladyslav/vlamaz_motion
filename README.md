@@ -15,7 +15,7 @@ You record yourself explaining something and paste the script into the app. An L
 - **Deterministic clips.** A clip is a pure function of time, so preview, scrubbing and export always agree. Changing a duration stretches the whole animation with no LLM call.
 - **Content is data.** Text, numbers and colors live in props you can edit live. Only structural changes need the LLM.
 - **Components.** Select any visual (or a figure the clip draws itself) on the video or in the list, move it, resize it, keep it away from the borders, group it with others, or ask the LLM to change only that one.
-- **Camera slot.** Optionally place your own camera video over the animation, with the voice audio muxed in.
+- **Camera slot.** Upload your camera videos to *My elements*, drop them on a clip's camera line, frame and trim them like an Instagram crop, and they play in the slot with their sound mixed in. A long video runs on through the next clips.
 - **Languages.** English, Spanish, Russian and Ukrainian.
 
 ## Screenshots
@@ -31,7 +31,7 @@ You record yourself explaining something and paste the script into the app. An L
 
 ## Style templates
 
-A **style template** is one JSON file in [`style-templates/`](style-templates/) that holds the whole look of the videos: the color palette, series colors, corner radii, fonts, stroke widths, and a section of overrides per visual (bar radius, table header fill, and so on).
+A **style template** is one JSON file in [`style-templates/`](style-templates/) that holds the whole look of the videos: the color palette, series colors, corner radii, fonts, stroke widths, a `camera` section for the frame of the presenter video (corner radius, border color and width), and a section of overrides per visual (bar radius, table header fill, and so on).
 
 What it is for: **brand by construction**. The style does not travel through the prompt. The Motion SDK injects the template into every clip as CSS variables and scaled units, so the LLM only chooses *what* to draw, and every clip comes out on-brand in any aspect ratio. Switching the template restyles the clips without regenerating them.
 
@@ -44,6 +44,7 @@ What it is for: **brand by construction**. The style does not travel through the
     "radius": { "sm": 6, "md": 8, "lg": 10, "xl": 12, "pill": 9999 },
     "font": { "heading": "Rubik", "body": "Poppins" }
   },
+  "camera": { "radius": 40, "borderColor": "#FCA702", "borderWidth": 4 },
   "visuals": { "bar": { "barRadius": 6 }, "table": { "radius": 12 } }
 }
 ```
@@ -143,7 +144,7 @@ App-level settings (such as `VLAMAZ_MAX_PARALLEL_JOBS`) go in a `.env` copied fr
 | Desktop shell | Tauri 2 (`tauri`, `tauri-plugin-dialog`, `tauri-plugin-opener`), `@tauri-apps/api` |
 | Rust backend | serde, serde_json, tokio, tokio-tungstenite, futures-util, base64, sha2, hex, tempfile, keyring (OS credential store) |
 | Motion SDK | esbuild, KaTeX (equations, bundled offline), vitest, jsdom |
-| Bundled tools | ffmpeg 9.1 (GPL-3.0-or-later, unmodified, started as a separate program) and headless Chromium 159, both pinned by URL and SHA-256 in [`tools/tools.lock.json`](tools/tools.lock.json) |
+| Bundled tools | ffmpeg 9.1 (GPL-3.0-or-later, unmodified, started as a separate program), headless Chromium 159 and, on Windows, whisper.cpp (MIT, for dictation), all pinned by URL and SHA-256 in [`tools/tools.lock.json`](tools/tools.lock.json). Speech models download on first start (Settings, Audio) |
 
 Code dependencies are limited to permissive licenses, enforced by `cargo deny`, and `cargo audit` and `pnpm audit` run in CI. The full list with licenses is in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 

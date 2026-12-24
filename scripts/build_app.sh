@@ -5,7 +5,8 @@
 #
 # What ends up in the installer (and nothing else):
 #   * the app, the style templates,
-#   * ffmpeg and a headless Chromium, pinned in tools/tools.lock.json and verified by SHA-256 before use,
+#   * ffmpeg, a headless Chromium and (Windows only) whisper-cli for dictation, pinned in tools/tools.lock.json and
+#     verified by SHA-256 before use. Speech models are not bundled: the app downloads them on first start,
 #   * the example connector `echo-connector`, copied to the user's data folder on first run.
 # Never included: .env files, environment variable values, settings.json, projects, and every connector
 # other than echo-connector. People add their own connectors by hand afterwards.

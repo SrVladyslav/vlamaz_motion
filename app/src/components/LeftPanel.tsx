@@ -1,10 +1,12 @@
-import { Clapperboard, Film, Sparkles, Trash2, Upload } from "lucide-react";
+import { Clapperboard, FolderOpen, Sparkles } from "lucide-react";
 import { useState } from "react";
+import { LibraryPanel } from "@/components/LibraryPanel";
 import { Button } from "@/components/ui/button";
 import { Label, Segmented, Switch, Textarea } from "@/components/ui/form";
 import { Select } from "@/components/ui/select";
 import { useT, type TKey } from "@/i18n";
 import { useStore } from "@/lib/store";
+import { cn } from "@/lib/utils";
 import { CANVAS, type Aspect, type PromptMode } from "@/lib/types";
 
 const MODES = [
@@ -43,14 +45,13 @@ export function LeftPanel() {
   const styles = useStore((s) => s.styles);
   const connectors = useStore((s) => s.connectors);
   const models = useStore((s) => s.models);
-  const {
-    updateProject,
-    importCamera,
-    removeCamera,
-    startPlan,
-    addClip,
-    setTab,
-  } = useStore.getState();
+  const { updateProject, startPlan, addClip, setTab, setLibraryOpen } = useStore.getState();
+  const libraryOpen = useStore((s) => s.libraryOpen);
+  // "My elements" slides up over the generate panel. Once it has settled the panel behind it is not drawn at all.
+  const [libraryMounted, setLibraryMounted] = useState(libraryOpen);
+  const [librarySettled, setLibrarySettled] = useState(false);
+  if (libraryOpen && !libraryMounted) setLibraryMounted(true);
+  if (!libraryOpen && librarySettled) setLibrarySettled(false);
   const [script, setScript] = useState("");
   const [mode, setModeState] = useState<PromptMode>(
     () =>
@@ -102,7 +103,8 @@ export function LeftPanel() {
   };
 
   return (
-    <aside className="flex w-[300px] shrink-0 flex-col overflow-y-auto border-r border-border bg-background">
+    <div className="relative w-[300px] shrink-0 overflow-hidden border-r border-border bg-background">
+    <aside className={cn("flex h-full w-full flex-col overflow-y-auto", libraryOpen && librarySettled && "invisible")}>
       <Section title={t("left.generate")}>
         <Segmented
           value={mode}
@@ -116,6 +118,7 @@ export function LeftPanel() {
           placeholder={placeholder[mode]}
           className="min-h-44"
           counter={t("left.words", { count: words })}
+          dictation
         />
         {(mode !== "auto" || words > 0) && (
           <p className="text-[11px] leading-snug text-subtle">{hint[mode]}</p>
@@ -210,37 +213,10 @@ export function LeftPanel() {
         </div>
         {project.cameraEnabled && (
           <div className="rounded-xl border-2 border-border p-2.5">
-            {project.cameraVideo ? (
-              <div className="flex items-center gap-2">
-                <Film className="size-4 text-cyan" />
-                <span className="min-w-0 flex-1 truncate text-xs">
-                  {project.cameraVideo.split("/").pop()}
-                </span>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="border-2"
-                  onClick={removeCamera}
-                  title={t("left.removeVideo")}
-                >
-                  <Trash2 />
-                </Button>
-              </div>
-            ) : (
-              <>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="w-full border-2"
-                  onClick={() => void importCamera()}
-                >
-                  <Upload /> {t("left.addVideo")}
-                </Button>
-                <p className="mt-1.5 text-[11px] leading-snug text-subtle">
-                  {t("left.cameraHint")}
-                </p>
-              </>
-            )}
+            <Button variant="outline" size="sm" className="w-full border-2" onClick={() => setLibraryOpen(true)}>
+              <FolderOpen /> {t("left.openLibrary")}
+            </Button>
+            <p className="mt-1.5 text-[11px] leading-snug text-subtle">{t("left.cameraHint")}</p>
           </div>
         )}
       </Section>
@@ -272,5 +248,13 @@ export function LeftPanel() {
         )}
       </Section>
     </aside>
+    {libraryMounted && (
+      <LibraryPanel
+        closing={!libraryOpen}
+        onClosed={() => setLibraryMounted(false)}
+        onSettled={() => setLibrarySettled(true)}
+      />
+    )}
+    </div>
   );
 }

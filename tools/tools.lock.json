@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "note": "Third-party executables bundled into the installer. Pinned by URL and SHA-256; the build aborts on any mismatch. To update a tool: change url + sha256 here in a reviewed commit. ffmpeg hashes equal the digests GitHub publishes for the release assets; Chrome for Testing publishes none, so its hashes were computed once from the official download and then pinned.",
+  "note": "Third-party executables bundled into the installer. Pinned by URL and SHA-256; the build aborts on any mismatch. To update a tool: change url + sha256 here in a reviewed commit. ffmpeg hashes equal the digests GitHub publishes for the release assets; Chrome for Testing publishes none, so its hashes were computed once from the official download and then pinned. whisper.cpp (speech to text for dictation) is Windows-only for now: its Linux archive relies on symlinked libraries that the extractor never unpacks; its hash equals the digest GitHub publishes for the release asset.",
   "tools": [
     {
       "id": "chromium",
@@ -30,6 +30,20 @@
       "exe": "ffmpeg.exe",
       "license": "GPL-3.0-or-later (unmodified separate executable)",
       "source": "https://ffmpeg.org/download.html#releases (ffmpeg 9.1 source), build by https://www.gyan.dev/ffmpeg/builds/"
+    },
+    {
+      "id": "whisper",
+      "platform": "windows-x64",
+      "version": "b5907",
+      "url": "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip",
+      "sha256": "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b",
+      "archive": "zip",
+      "strip": "Release/",
+      "dest": "whisper",
+      "include": ["whisper-cli.exe", "whisper.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu-alderlake.dll", "ggml-cpu-cannonlake.dll", "ggml-cpu-cascadelake.dll", "ggml-cpu-haswell.dll", "ggml-cpu-icelake.dll", "ggml-cpu-sandybridge.dll", "ggml-cpu-skylakex.dll", "ggml-cpu-sse42.dll", "ggml-cpu-x64.dll"],
+      "exe": "whisper-cli.exe",
+      "license": "MIT (whisper.cpp, unmodified separate executable)",
+      "source": "https://github.com/ggml-org/whisper.cpp/releases/tag/b5907"
     },
     {
       "id": "chromium",

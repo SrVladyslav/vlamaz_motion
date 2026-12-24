@@ -4,7 +4,8 @@ import { useT } from "@/i18n";
 import type { ClipConfig } from "@/lib/clip";
 import { createClipFrame, registerDocument, type ClipFrameHandle } from "@/lib/sandbox";
 import { SDK_JS, useStore } from "@/lib/store";
-import { api, fileUrl } from "@/lib/tauri";
+import { cameraRuns, cropBox, runAt } from "@/lib/camera";
+import { useFileUrl } from "@/lib/useFileUrl";
 import { formatTime, locate, totalDuration } from "@/lib/timeline";
 import { CANVAS, type Clip, type ComponentInfo, type LayoutOffsets } from "@/lib/types";
 import { CANVAS_LABEL } from "@/components/LeftPanel";
@@ -24,6 +25,14 @@ interface CamRect {
   y: number;
   w: number;
   h: number;
+}
+
+/** The camera slot's resolved look, as the clip reports it: the video drawn over it copies it. */
+interface CamLook {
+  radius: number;
+  borderWidth: number;
+  borderColor: string;
+  opacity: number;
 }
 
 export function Player() {
@@ -48,6 +57,9 @@ export function Player() {
   const frames = useRef(new Map<string, FrameEntry>());
   const [box, setBox] = useState({ w: 800, h: 450 });
   const [camRect, setCamRect] = useState<CamRect | null>(null);
+  const [camLook, setCamLook] = useState<CamLook | null>(null);
+  /** The picture size of the camera video that is loaded (for the crop). */
+  const [vidSize, setVidSize] = useState({ w: 0, h: 0 });
   // One box per selected item (a group gives the box around its members).
   const [focusRects, setFocusRects] = useState<CamRect[]>([]);
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
@@ -60,9 +72,13 @@ export function Player() {
   const dragLayout = useRef<LayoutOffsets | null>(null);
   const [dragging, setDragging] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const [videoSrc, setVideoSrc] = useState<string | null>(null);
-  const latest = useRef({ playhead, loc, clips });
-  latest.current = { playhead, loc, clips };
+  // The camera video playing at the playhead: it starts with the clip that carries it and may run on through the next ones.
+  const runs = cameraRuns(clips, project.library);
+  const run = runAt(runs, playhead);
+  const videoSrc = useFileUrl(project.id, run?.item.file);
+  const wantedTime = run ? run.take.inSec + (playhead - run.tlStart) : 0;
+  const latest = useRef({ playhead, loc, clips, wantedTime, run: !!run, playing });
+  latest.current = { playhead, loc, clips, wantedTime, run: !!run, playing };
 
   useEffect(() => {
     const el = hostRef.current;
@@ -73,19 +89,6 @@ export function Player() {
     return () => ro.disconnect();
   }, []);
   const scale = Math.max(0.05, Math.min((box.w - 24) / W, (box.h - 24) / H));
-
-  // ---- camera video source
-  useEffect(() => {
-    let alive = true;
-    if (!project.cameraVideo) {
-      setVideoSrc(null);
-      return;
-    }
-    api.absPath(project.id, project.cameraVideo).then((p) => alive && setVideoSrc(fileUrl(p)));
-    return () => {
-      alive = false;
-    };
-  }, [project.id, project.cameraVideo]);
 
   // ---- keep an iframe for the current clip and the next one (so the cut is instant)
   const wantedKey = (c: Clip) => `${c.versions[c.current]?.id}|${project.cameraEnabled && c.cameraOn}|${project.aspect}|${project.styleId}`;
@@ -139,12 +142,20 @@ export function Player() {
             if (live.loc && live.clips[live.loc.index]?.id === id) handle.post({ type: "seek", t: live.loc.local });
           } else if (m.type === "frame") {
             const live = latest.current;
-            if (live.loc && live.clips[live.loc.index]?.id === id) setCamRect((m.camera as CamRect | null) ?? null);
+            if (live.loc && live.clips[live.loc.index]?.id === id) {
+              setCamRect((m.camera as CamRect | null) ?? null);
+              setCamLook((m.cameraLook as CamLook | null) ?? null);
+            }
             if (useStore.getState().selectedClipId === id) setFocusRects((m.focuses as CamRect[] | undefined) ?? []);
           } else if (m.type === "components") {
             useStore.getState().setComponents(id, (m.list as ComponentInfo[]) ?? []);
           } else if (m.type === "nudged") {
             dragLayout.current = (m.layout as LayoutOffsets) ?? {};
+            // moving or resizing the camera slot: the video follows it live
+            if (m.camera) {
+              setCamRect(m.camera as CamRect);
+              setCamLook((m.cameraLook as CamLook | null) ?? null);
+            }
             setFocusRects((m.focuses as CamRect[] | undefined) ?? []);
           } else if (m.type === "error") {
             console.warn(`[clip ${id}]`, m.message);
@@ -313,6 +324,7 @@ export function Player() {
 
   useEffect(() => {
     setCamRect(null);
+    setCamLook(null);
   }, [loc?.index]);
 
   // ---- props / duration edits go in without reloading
@@ -353,26 +365,26 @@ export function Player() {
   }, [playing]);
 
   // ---- camera video follows the timeline (time-locked; audio keeps going when the slot is hidden)
-  const useVideo = project.cameraEnabled && !!videoSrc;
   useEffect(() => {
     const v = videoRef.current;
-    if (!v || !useVideo) return;
-    if (playing) void v.play().catch(() => undefined);
-    else v.pause();
-  }, [playing, useVideo, videoSrc]);
-  useEffect(() => {
-    const v = videoRef.current;
-    if (!v || !useVideo || !Number.isFinite(v.duration)) return;
-    if (playhead > v.duration) {
+    if (!v) return;
+    if (!run || !project.cameraEnabled) {
       v.pause();
       return;
     }
-    if (!playing || Math.abs(v.currentTime - playhead) > 0.3) v.currentTime = playhead;
-    if (playing && v.paused) void v.play().catch(() => undefined);
-  }, [playhead, playing, useVideo]);
+    if (!playing || Math.abs(v.currentTime - wantedTime) > 0.3) v.currentTime = wantedTime;
+    if (playing && v.paused && v.readyState >= 2) void v.play().catch(() => undefined);
+    if (!playing) v.pause();
+  }, [playhead, playing, run, wantedTime, videoSrc, project.cameraEnabled]);
 
-  const showCam = useVideo && !!current && current.cameraOn && !!camRect;
-  const radiusPx = (style?.global.radius.xl ?? 12) * scale;
+  const showCam = project.cameraEnabled && !!run && !!current && current.cameraOn && !!camRect;
+  // the frame is the camera slot's own look (style template + the user's overrides), not a second copy of it
+  const look = camLook ?? { radius: style?.camera?.radius ?? style?.global.radius.xl ?? 12, borderWidth: style?.camera?.borderWidth ?? style?.global.stroke?.normal ?? 4, borderColor: style?.camera?.borderColor ?? style?.global.palette.accent ?? "#FCA702", opacity: 1 };
+  // the picture inside the border, framed like the export does it (see `cropBox`)
+  const border = look.borderWidth > 0 ? Math.max(1, look.borderWidth * scale) : 0;
+  const innerW = Math.max(0, (camRect?.w ?? 0) * scale - 2 * border);
+  const innerH = Math.max(0, (camRect?.h ?? 0) * scale - 2 * border);
+  const crop = run ? cropBox(innerW, innerH, vidSize.w, vidSize.h, run.take) : { left: 0, top: 0, width: innerW, height: innerH };
   const busy = current && ["queued", "running", "validating", "retrying"].includes(current.status);
 
   return (
@@ -388,13 +400,28 @@ export function Player() {
                 top: (camRect?.y ?? 0) * scale,
                 width: (camRect?.w ?? 0) * scale,
                 height: (camRect?.h ?? 0) * scale,
-                borderRadius: radiusPx,
-                border: `${Math.max(1, 4 * scale)}px solid var(--primary)`,
+                boxSizing: "border-box",
+                borderRadius: look.radius * scale,
+                border: border > 0 ? `${border}px solid ${look.borderColor}` : "none",
+                opacity: look.opacity,
                 visibility: showCam ? "visible" : "hidden",
                 pointerEvents: "none",
               }}
             >
-              <video ref={videoRef} src={videoSrc} playsInline preload="auto" className="size-full object-cover" />
+              <video
+                ref={videoRef}
+                src={videoSrc}
+                playsInline
+                preload="auto"
+                className="absolute max-w-none"
+                style={{ left: crop.left, top: crop.top, width: crop.width, height: crop.height }}
+                onLoadedMetadata={(e) => {
+                  const v = e.currentTarget;
+                  setVidSize({ w: v.videoWidth, h: v.videoHeight });
+                  v.currentTime = latest.current.wantedTime;
+                  if (latest.current.playing && latest.current.run) void v.play().catch(() => undefined);
+                }}
+              />
             </div>
           )}
           {current && current.current >= 0 && !busy && (

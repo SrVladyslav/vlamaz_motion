@@ -39,6 +39,7 @@ describe("selection helpers", () => {
     expect(canGroup(["c", "d"], list)).toBe(true);
     expect(canGroup(["c"], list)).toBe(false);
     expect(canGroup(["c", "l"], list)).toBe(false); // links follow their blocks
+    expect(canGroup(["c", "cam"], [...list, { ...list[0], id: "cam", type: "camera" }])).toBe(false); // the camera slot stays on its own
     expect(canGroup(["c", "g-1"], list)).toBe(false); // no nested groups yet
     expect(canGroup(["c", "a"], list)).toBe(false); // a is already in a group
     expect(canGroup(["c", "nope"], list)).toBe(false);

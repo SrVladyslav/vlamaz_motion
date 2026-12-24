@@ -1,8 +1,9 @@
-import { Camera, CameraOff, CircleAlert, Loader2, Plus } from "lucide-react";
+import { Camera, CameraOff, CircleAlert, Film, Loader2, Plus } from "lucide-react";
 import { useRef } from "react";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useStore } from "@/lib/store";
+import { cameraRuns, clipCameras } from "@/lib/camera";
 import { clipStarts, formatTime, roundTenth, totalDuration } from "@/lib/timeline";
 import type { Clip } from "@/lib/types";
 
@@ -19,7 +20,8 @@ export function Timeline() {
   const zoom = useStore((s) => s.zoom);
   const playhead = useStore((s) => s.playhead);
   const selected = useStore((s) => s.selectedClipId);
-  const { select, setPlayhead, setClipDuration, commit, openAddDialog, setZoom } = useStore.getState();
+  const drag = useStore((s) => s.libraryDrag);
+  const { select, setPlayhead, setClipDuration, commit, openAddDialog, setZoom, openCameraDialog, setNotice } = useStore.getState();
   const scroller = useRef<HTMLDivElement>(null);
 
   const clips = project.clips;
@@ -51,6 +53,9 @@ export function Timeline() {
   };
 
   const camOn = (c: Clip) => project.cameraEnabled && c.cameraOn;
+  const cams = clipCameras(clips, cameraRuns(clips, project.library));
+  // while a library video is dragged: the clip whose camera line is under the pointer
+  const dropClip = drag ? (document.elementFromPoint(drag.x, drag.y)?.closest("[data-cam-clip]") as HTMLElement | null)?.dataset.camClip : undefined;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -112,18 +117,41 @@ export function Timeline() {
             );
           })}
 
-          {/* camera lane */}
-          <div className="absolute inset-x-0 top-[124px] h-5">
-            {clips.map((c, i) => (
-              <div
-                key={c.id}
-                className={cn("absolute top-0 flex h-4 items-center gap-1 overflow-hidden rounded-sm px-1.5 text-[9px]", camOn(c) ? "bg-cyan/20 text-cyan" : "bg-white/5 text-subtle")}
-                style={{ left: starts[i] * zoom + 1, width: Math.max(c.durationSec * zoom - 2, 12) }}
-                title={camOn(c) ? t("timeline.cameraOn") : t("timeline.cameraOff")}
-              >
-                {camOn(c) ? <Camera className="size-2.5" /> : <CameraOff className="size-2.5" />}
-              </div>
-            ))}
+          {/* camera lane: click a clip's part to choose its video, or drop a video from My elements on it */}
+          <div className="absolute inset-x-0 top-[122px] h-6">
+            {clips.map((c, i) => {
+              const cam = cams[i];
+              const startsHere = cam && cam.run.ownerIndex === i;
+              const w = Math.max(c.durationSec * zoom - 2, 12);
+              const name = cam?.run.item.name ?? "";
+              return (
+                <div
+                  key={c.id}
+                  data-cam-clip={c.id}
+                  onClick={() => (project.cameraEnabled ? openCameraDialog({ clipId: c.id }) : setNotice(t("cam.noSlot")))}
+                  className={cn(
+                    "absolute top-0 flex h-[22px] cursor-pointer items-center gap-1 overflow-hidden rounded-md border px-1.5 text-[10px] transition-colors",
+                    camOn(c) ? "border-cyan/30 bg-cyan/15 text-cyan hover:bg-cyan/25" : "border-transparent bg-white/5 text-subtle hover:bg-white/10",
+                    drag && "border-dashed border-cyan/70",
+                    drag && dropClip === c.id && "border-solid border-primary bg-primary/25 text-primary",
+                  )}
+                  style={{ left: starts[i] * zoom + 1, width: w }}
+                  title={drag ? t("timeline.cameraDrop") : cam ? t("timeline.cameraEdit", { name }) : camOn(c) ? t("timeline.cameraAdd") : t("timeline.cameraOff")}
+                >
+                  {cam && (
+                    // the part of the clip the video fills (it may end before the clip does)
+                    <div
+                      className={cn("pointer-events-none absolute inset-y-0 left-0 bg-cyan/30", !camOn(c) && "bg-white/10")}
+                      style={{ width: Math.min(w, (cam.length / c.durationSec) * (c.durationSec * zoom)) }}
+                    />
+                  )}
+                  <span className="relative flex min-w-0 items-center gap-1">
+                    {cam ? <Film className="size-2.5 shrink-0" /> : camOn(c) ? <Camera className="size-2.5 shrink-0" /> : <CameraOff className="size-2.5 shrink-0" />}
+                    {startsHere ? <span className="truncate font-medium">{name}</span> : cam ? <span className="truncate opacity-70">↳ {name}</span> : null}
+                  </span>
+                </div>
+              );
+            })}
           </div>
 
           {/* insertion points */}

@@ -22,6 +22,7 @@
     "font": { "heading": "Rubik", "body": "Poppins" },
     "stroke": { "thin": 2, "normal": 4, "thick": 6 }
   },
+  "camera": { "radius": 40, "borderColor": "#FCA702", "borderWidth": 4 },
   "visuals": {
     "bar": { "barRadius": 6 },
     "line": { "width": 5 },

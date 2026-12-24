@@ -220,6 +220,7 @@ export function RightPanel() {
             </p>
             <Textarea
               rows={4}
+              dictation
               value={clip.prompt}
               onFocus={commit}
               onChange={(e) => patchClip(clip.id, { prompt: e.target.value })}

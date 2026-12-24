@@ -2,6 +2,8 @@ import * as LabelPrimitive from "@radix-ui/react-label";
 import * as SwitchPrimitive from "@radix-ui/react-switch";
 import * as React from "react";
 import { cn } from "@/lib/utils";
+import { useDictate } from "@/lib/useDictate";
+import { MicButton, Recorder } from "@/components/ui/dictation";
 
 export const Input = React.forwardRef<
   HTMLInputElement,
@@ -19,35 +21,64 @@ export const Input = React.forwardRef<
 Input.displayName = "Input";
 
 type TextareaProps = React.TextareaHTMLAttributes<HTMLTextAreaElement> & {
-  /** Shown inside the field, bottom right (a word count, for example). */
+  /** Shown inside the field, bottom left (a word count, for example). */
   counter?: React.ReactNode;
+  /** Adds a microphone button, bottom right, that types what you say (needs the speech engine and a model). */
+  dictation?: boolean;
+};
+
+const TEXTAREA_CLASS =
+  "block min-h-16 w-full resize-none bg-panel text-[13px] leading-relaxed text-foreground outline-none transition-colors placeholder:text-subtle disabled:opacity-50 rounded-xl border-2 border-input px-3.5 py-3 focus-visible:border-primary/70 focus-visible:ring-1 focus-visible:ring-primary/70";
+
+const setRef = <T,>(ref: React.ForwardedRef<T>, el: T | null) => {
+  if (typeof ref === "function") ref(el);
+  else if (ref) ref.current = el;
 };
 
 export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
-  ({ className, counter, ...props }, ref) => {
-    const area = (
-      <textarea
-        ref={ref}
-        className={cn(
-          "min-h-16 w-full resize-none bg-panel text-[13px] leading-relaxed text-foreground outline-none transition-colors placeholder:text-subtle disabled:opacity-50",
-          "rounded-xl border-2 border-input px-3.5 py-3 focus-visible:border-primary/70 focus-visible:ring-1 focus-visible:ring-primary/70",
-          counter != null && "pb-7",
-          className,
-        )}
-        {...props}
-      />
+  ({ className, counter, dictation = false, ...props }, ref) => {
+    if (counter == null && !dictation) {
+      return <textarea ref={ref} className={cn(TEXTAREA_CLASS, className)} {...props} />;
+    }
+    return (
+      <FootedTextarea ref={ref} className={className} counter={counter} dictation={dictation} {...props} />
     );
-    if (counter == null) return area;
+  },
+);
+
+/** A textarea with a footer row inside it: the counter on the left, the microphone on the right. */
+const FootedTextarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
+  ({ className, counter, dictation = false, onSelect, ...props }, ref) => {
+    const inner = React.useRef<HTMLTextAreaElement | null>(null);
+    const d = useDictate(inner, dictation);
+    const showMic = dictation && d.available;
     return (
       <div className="relative">
-        {area}
-        <span className="pointer-events-none absolute bottom-2 right-3.5 text-[11px] text-subtle">
-          {counter}
-        </span>
+        <textarea
+          ref={(el) => {
+            inner.current = el;
+            setRef(ref, el);
+          }}
+          className={cn(TEXTAREA_CLASS, className, "pb-8")}
+          onSelect={(e) => {
+            d.rememberCaret(e.currentTarget.selectionStart);
+            onSelect?.(e);
+          }}
+          {...props}
+        />
+        <div className="pointer-events-none absolute inset-x-[2px] bottom-[2px] flex h-7 items-center gap-2 rounded-b-[10px] bg-panel pl-3 pr-1.5">
+          {d.recording ? (
+            <Recorder d={d} />
+          ) : (
+            <span className="min-w-0 truncate text-[11px] text-subtle">{counter}</span>
+          )}
+          {showMic && <MicButton d={d} disabled={props.disabled} />}
+        </div>
       </div>
     );
   },
 );
+FootedTextarea.displayName = "FootedTextarea";
 Textarea.displayName = "Textarea";
 
 export const Label = React.forwardRef<

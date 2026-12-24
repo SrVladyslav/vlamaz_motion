@@ -9,6 +9,8 @@ export interface StyleTemplate {
     stroke?: { thin: number; normal: number; thick: number };
   };
   visuals?: Record<string, Record<string, string | number | boolean>>;
+  /** Look of the camera slot. Anything left out falls back to radius.xl, the accent color and the normal stroke. */
+  camera?: { radius?: number; borderColor?: string; borderWidth?: number };
 }
 
 export const FALLBACK_STYLE: StyleTemplate = {
@@ -84,4 +86,16 @@ export function applyTheme(style: StyleTemplate | undefined, target: HTMLElement
   set("--stroke-thin", `${st.thin}px`);
   set("--stroke", `${st.normal}px`);
   set("--stroke-thick", `${st.thick}px`);
+  // camera slot: the template's `camera` section, else the old look (radius.xl, accent, normal stroke)
+  const cam = current.camera ?? {};
+  const n = (v: unknown, max: number) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(max, v)) : undefined);
+  const radiusPx = n(cam.radius, 400);
+  const widthPx = n(cam.borderWidth, 40);
+  const color = typeof cam.borderColor === "string" && SAFE_COLOR.test(cam.borderColor.trim()) ? cam.borderColor.trim() : undefined;
+  set("--cam-radius", radiusPx !== undefined ? `${radiusPx}px` : "var(--r-xl)");
+  set("--cam-border-width", widthPx !== undefined ? `${widthPx}px` : "var(--stroke)");
+  set("--cam-border-color", color ?? "var(--accent)");
 }
+
+/** Same shape of value `props._style` accepts for colors (hex, rgb/hsl, var(), keyword). */
+const SAFE_COLOR = /^(#[0-9a-f]{3,8}|(rgb|hsl)a?\([\d\s.,%/-]+\)|var\(--[\w-]+\)|[a-z]{3,24})$/i;

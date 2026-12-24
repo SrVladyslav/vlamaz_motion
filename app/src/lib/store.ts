@@ -4,23 +4,29 @@ import { extractJson } from "./clip";
 import { MAX_RETRIES, PipelineError, replyFromTerminal, runClipPipeline, type ConnectorCall } from "./pipeline";
 import { batchName, hydrateProject, readVersionHtml, readVersionProps, saveProjectFile, serializeProject, slugify, uid, writeJobLog, writeVersion } from "./persist";
 import { canGroup, clashing, makeGroup, readGroups, renameGroup as renameGroupProps, topLevel, ungroup as ungroupProps } from "./groups";
+import { effectiveOrder, keepUserKeys, moveInOrder, patchStyle as patchStyleProps, readOrder, readStyle, resetStyle as resetStyleProps, type Move } from "./style";
 import { DIRECTOR_SYSTEM, PLAN_SYSTEM, clipSystemPrompt, directorUserPrompt, generateUserPrompt, normalizeDirector, normalizePlan, planUserPrompt, reviseUserPrompt, type PlannedClip } from "./prompts";
 import { validateInSandbox } from "./sandbox";
 import { translate, useLang } from "@/i18n";
-import { api, pickVideo, runConnector, type ProjectSummary } from "./tauri";
+import { api, fileUrl, runConnector, type ProjectSummary } from "./tauri";
+import { nameFromPath, probeMedia } from "./media";
 import { totalDuration } from "./timeline";
 import {
   CANVAS,
   type AppSettings,
   type Clip,
   type ComponentInfo,
+  type CameraTake,
   type ConnectorInfo,
   type Job,
   type JobEnvelope,
   type LayoutOffsets,
+  type LibraryItem,
+  type LibraryKind,
   type ModelInfo,
   type Project,
   type PromptMode,
+  type StyleOverride,
   type StyleTemplate,
 } from "./types";
 
@@ -94,6 +100,11 @@ interface State {
   saveNow(): Promise<void>;
   /** Writes a drag result (or a reset) into the clip's `_layout` prop. */
   setLayout(clipId: string, layout: LayoutOffsets, opts?: { commit?: boolean }): void;
+  /** Writes one component's look overrides (text, colors, border, padding, size...) into the clip's `_style` prop. */
+  setStyle(clipId: string, componentId: string, patch: StyleOverride, opts?: { commit?: boolean }): void;
+  resetStyle(clipId: string, componentId: string): void;
+  /** Moves a component in the layer order (back to front, `_order` prop). */
+  moveLayer(clipId: string, componentId: string, to: Move | number): void;
   /** Sends a message to the iframe of the clip being shown (set by the Player). */
   frameCommand: ((msg: Record<string, unknown>) => void) | null;
   setFrameCommand(fn: State["frameCommand"]): void;
@@ -113,8 +124,27 @@ interface State {
   /** Permanently deletes a project folder. If it is the open one, returns to the Welcome screen first. */
   deleteProject(id: string): Promise<void>;
   updateProject(patch: Partial<Pick<Project, "name" | "aspect" | "fps" | "styleId" | "cameraEnabled" | "connectorId" | "model">>): void;
-  importCamera(): Promise<void>;
-  removeCamera(): void;
+
+  /** "My elements": the slide-up library over the left panel. */
+  libraryOpen: boolean;
+  setLibraryOpen(open: boolean): void;
+  libraryTab: LibraryKind;
+  setLibraryTab(tab: LibraryKind): void;
+  /** Copies a file into the project's library and adds it to the list. Null when it was refused (the notice says why). */
+  addLibraryItem(kind: LibraryKind, source: string, meta?: Partial<Pick<LibraryItem, "name" | "usage" | "effect">>): Promise<LibraryItem | null>;
+  updateLibraryItem(id: string, patch: Partial<Pick<LibraryItem, "name" | "usage" | "effect">>): void;
+  /** Deletes the file and every take that uses it. Forgets the undo history (it could not bring the file back). */
+  removeLibraryItem(id: string): Promise<void>;
+  /** A library item being dragged towards the timeline (pointer based: the window's file drop would break HTML5 drag and drop). */
+  libraryDrag: { itemId: string; x: number; y: number } | null;
+  setLibraryDrag(d: State["libraryDrag"]): void;
+  /** The "camera video" popup of one clip. `itemId` = a video already picked (dropped), which skips the first step. */
+  cameraDialog: { clipId: string; itemId?: string } | null;
+  openCameraDialog(d: State["cameraDialog"]): void;
+  /** A library video was dropped on a clip's camera line: opens the framing popup (asking first if the clip already shows a video). */
+  requestCameraVideo(clipId: string, itemId: string): void;
+  /** Puts (or with null removes) the camera take of a clip. `clearTakesOf` = following clips whose own video the new one replaces. */
+  setCameraTake(clipId: string, take: CameraTake | null, opts?: { clearTakesOf?: string[] }): void;
 
   addClip(index: number, spec: NewClipSpec, batch?: string): string;
   startPlan(script: string, manual: boolean, kind?: "plan" | "director", insertAt?: number): Promise<void>;
@@ -183,6 +213,14 @@ export const useStore = create<State>((set, get) => {
     set({ project: fn(p) });
     scheduleSave();
   };
+  /** Items of an older project have no length yet: read it from the files (not an edit, so no undo step). */
+  async function measureLibrary(project: Project) {
+    for (const item of project.library.filter((i) => i.durationSec <= 0)) {
+      const info = await probeMedia(fileUrl(await api.absPath(project.id, item.file)), item.kind === "effect" ? "audio" : "video");
+      if (info.durationSec <= 0 || get().project?.id !== project.id) continue;
+      patchProject((p) => ({ ...p, library: p.library.map((i) => (i.id === item.id ? { ...i, ...info } : i)) }));
+    }
+  }
   const selection = (ids: string[]) => ({ selectedComponentIds: ids, selectedComponentId: ids[ids.length - 1] ?? null });
   const patchClipLocal = (id: string, patch: Partial<Clip>) =>
     patchProject((p) => ({ ...p, clips: p.clips.map((c) => (c.id === id ? { ...c, ...patch } : c)) }));
@@ -333,7 +371,7 @@ export const useStore = create<State>((set, get) => {
     const focus: ComponentInfo[] = [];
     for (const id of componentIds ?? []) {
       const c = known.find((x) => x.id === id);
-      if (!c) continue;
+      if (!c || c.type === "camera") continue; // the camera slot is not drawn by the clip: nothing for the LLM to change
       for (const x of [c, ...(c.members ?? []).map((m) => known.find((k) => k.id === m))]) if (x && !focus.some((f) => f.id === x.id)) focus.push(x);
     }
     // one group or figure (with its members/parts) is named by itself; otherwise count the real components
@@ -394,7 +432,7 @@ export const useStore = create<State>((set, get) => {
             versions,
             current: versions.length - 1,
             // A revision may drop the app's reserved keys; the user's groups survive it.
-            props: kind === "revise" && c.props?._groups && !result.props?._groups ? { ...result.props, _groups: c.props._groups } : result.props,
+            props: kind === "revise" ? keepUserKeys(c.props, result.props) : result.props,
             durationSec: stretch ? Math.round(result.duration * 10) / 10 : c.durationSec,
             layoutCamera: camera,
             status: "ready",
@@ -544,6 +582,31 @@ export const useStore = create<State>((set, get) => {
     },
     frameCommand: null,
     setFrameCommand: (frameCommand) => set({ frameCommand }),
+    setStyle(clipId, componentId, patch, opts) {
+      const clip = get().project?.clips.find((c) => c.id === clipId);
+      if (!clip?.props) return;
+      if (opts?.commit !== false) get().commit();
+      patchClipLocal(clipId, { props: patchStyleProps(clip.props, componentId, patch) });
+    },
+    resetStyle(clipId, componentId) {
+      const clip = get().project?.clips.find((c) => c.id === clipId);
+      if (!clip?.props || !readStyle(clip.props)[componentId]) return;
+      get().commit();
+      patchClipLocal(clipId, { props: resetStyleProps(clip.props, componentId) });
+    },
+    moveLayer(clipId, componentId, to) {
+      const st = get();
+      const clip = st.project?.clips.find((c) => c.id === clipId);
+      const list = st.componentsByClip[clipId] ?? [];
+      if (!clip?.props) return;
+      const order = readOrder(clip.props);
+      const next = moveInOrder(list, order, componentId, to);
+      if (next.join("\n") === effectiveOrder(list, order).join("\n")) return;
+      st.commit();
+      const { _order: _old, ...rest } = clip.props as Record<string, unknown>;
+      void _old;
+      patchClipLocal(clipId, { props: { ...rest, _order: next } });
+    },
     setLayout(clipId, layout, opts) {
       const clip = get().project?.clips.find((c) => c.id === clipId);
       if (!clip?.props) return;
@@ -600,7 +663,7 @@ export const useStore = create<State>((set, get) => {
         fps: 30,
         styleId: get().styles[0]?.id ?? "vlamaz",
         cameraEnabled: true,
-        cameraVideo: null,
+        library: [],
         connectorId: enabled?.id ?? null,
         model: null,
         nextBatch: 1,
@@ -612,7 +675,8 @@ export const useStore = create<State>((set, get) => {
 
     async openProject(id) {
       const project = hydrateProject(await api.read(id, "project.json"));
-      set({ project, undoStack: [], redoStack: [], selectedClipId: project.clips[0]?.id ?? null, ...selection([]), componentsByClip: {}, playhead: 0, playing: false, htmlCache: {} });
+      set({ project, undoStack: [], redoStack: [], selectedClipId: project.clips[0]?.id ?? null, ...selection([]), componentsByClip: {}, playhead: 0, playing: false, htmlCache: {}, libraryOpen: false, cameraDialog: null });
+      void measureLibrary(project);
     },
 
     async closeProject() {
@@ -646,22 +710,73 @@ export const useStore = create<State>((set, get) => {
       patchProject((p) => ({ ...p, ...patch }));
     },
 
-    async importCamera() {
+    libraryOpen: false,
+    setLibraryOpen: (libraryOpen) => set({ libraryOpen }),
+    libraryTab: "camera",
+    setLibraryTab: (libraryTab) => set({ libraryTab }),
+    libraryDrag: null,
+    setLibraryDrag: (libraryDrag) => set({ libraryDrag }),
+    cameraDialog: null,
+    openCameraDialog: (cameraDialog) => set({ cameraDialog }),
+    requestCameraVideo(clipId, itemId) {
+      if (!get().project?.cameraEnabled) return set({ notice: translate("cam.noSlot") });
+      set({ cameraDialog: { clipId, itemId } });
+    },
+
+    async addLibraryItem(kind, source, meta) {
       const p = get().project;
-      if (!p) return;
-      const src = await pickVideo();
-      if (!src) return;
+      if (!p) return null;
       try {
-        const rel = await api.importVideo(p.id, src);
+        const rel = await api.importLibrary(p.id, kind, source);
+        const url = fileUrl(await api.absPath(p.id, rel));
+        const info = await probeMedia(url, kind === "effect" ? "audio" : "video");
+        const item: LibraryItem = {
+          id: uid("lib"),
+          kind,
+          name: meta?.name?.trim() || nameFromPath(source),
+          file: rel,
+          durationSec: info.durationSec,
+          ...(kind === "effect" ? { usage: meta?.usage?.trim() ?? "", effect: meta?.effect?.trim() ?? "" } : { width: info.width, height: info.height }),
+        };
         get().commit();
-        patchProject((proj) => ({ ...proj, cameraVideo: rel }));
+        patchProject((proj) => ({ ...proj, library: [...proj.library, item] }));
+        return item;
+      } catch (e) {
+        set({ notice: translate("lib.rejected", { file: nameFromPath(source), error: String(e) }) });
+        return null;
+      }
+    },
+    updateLibraryItem(id, patch) {
+      get().commit();
+      patchProject((p) => ({ ...p, library: p.library.map((i) => (i.id === id ? { ...i, ...patch } : i)) }));
+    },
+    async removeLibraryItem(id) {
+      const p = get().project;
+      const item = p?.library.find((i) => i.id === id);
+      if (!p || !item) return;
+      patchProject((proj) => ({
+        ...proj,
+        library: proj.library.filter((i) => i.id !== id),
+        clips: proj.clips.map((c) => (c.cameraTake?.itemId === id ? { ...c, cameraTake: null } : c)),
+      }));
+      // Older snapshots still name the file, and the file is going: undo must not go back past this.
+      set({ undoStack: [], redoStack: [] });
+      try {
+        await api.removeLibraryFile(p.id, item.file);
       } catch (e) {
         set({ notice: String(e) });
       }
     },
-    removeCamera() {
+    setCameraTake(clipId, take, opts) {
       get().commit();
-      patchProject((p) => ({ ...p, cameraVideo: null }));
+      const clear = new Set(opts?.clearTakesOf ?? []);
+      patchProject((p) => ({
+        ...p,
+        clips: p.clips.map((c) => {
+          if (c.id === clipId) return { ...c, cameraTake: take, cameraOn: take && p.cameraEnabled ? true : c.cameraOn };
+          return clear.has(c.id) ? { ...c, cameraTake: null } : c;
+        }),
+      }));
     },
 
     addClip(index, spec, batch) {

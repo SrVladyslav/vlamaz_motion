@@ -85,11 +85,11 @@ export function clashing(id: string, list: ComponentInfo[]): string[] {
   return out;
 }
 
-/** Group needs two or more free components (not links, not already in a group, not a group). */
+/** Group needs two or more free components (not links, not the camera slot, not already in a group, not a group). */
 export function canGroup(ids: string[], list: ComponentInfo[]): boolean {
   const byId = new Map(list.map((c) => [c.id, c]));
   const items = ids.map((id) => byId.get(id));
-  return items.length >= 2 && items.every((c) => !!c && c.type !== "link" && c.type !== "group" && !c.group);
+  return items.length >= 2 && items.every((c) => !!c && c.type !== "link" && c.type !== "camera" && c.type !== "group" && !c.group);
 }
 
 /** Puts `ids` in a new group. Returns the new props and the group's id. */

@@ -2,8 +2,9 @@
 //!
 //! * Output is identical on every OS because the same Chromium renders every frame.
 //! * "Animation with camera": ffmpeg decodes the camera video, and each decoded frame is drawn
-//!   into the page at the clip's camera rectangle, so the composite looks exactly like the
-//!   preview. The camera video's audio is muxed in and runs straight through camera-off clips.
+//!   into the clip's camera slot (placed and styled by the SDK: the template's radius and border,
+//!   the user's move and size), so the composite looks exactly like the preview. The camera
+//!   video's audio is muxed in and runs straight through camera-off clips.
 //! * Security: Chromium's own sandbox stays on, the page gets a strict CSP and every network
 //!   request is blocked; ffmpeg gets an argument array (never a shell) and only local files/pipes.
 
@@ -20,6 +21,33 @@ use tokio::process::{Child, ChildStdout, Command};
 use tokio::sync::Notify;
 use tokio_tungstenite::tungstenite::Message;
 
+/// The camera video a clip shows, already cut to this clip: where it starts in the source, how long it plays here
+/// and how it is framed in the camera slot (the same numbers as the preview's `cropBox`).
+#[derive(Deserialize, Clone, Debug)]
+pub struct ExportCamera {
+    /// Project-relative path, checked and resolved by the command.
+    pub video: String,
+    pub src_start: f64,
+    pub length: f64,
+    pub zoom: f64,
+    pub cx: f64,
+    pub cy: f64,
+    #[serde(skip)]
+    pub path: PathBuf,
+}
+
+/// A stretch of camera sound on the timeline. It plays whether or not the clips under it show the camera slot.
+#[derive(Deserialize, Clone, Debug)]
+pub struct ExportAudio {
+    pub video: String,
+    /// Where it starts on the global timeline, and in the source video.
+    pub start: f64,
+    pub src_start: f64,
+    pub length: f64,
+    #[serde(skip)]
+    pub path: PathBuf,
+}
+
 #[derive(Deserialize, Clone, Debug)]
 pub struct ExportClip {
     /// Complete clip document (config + SDK already injected by the UI).
@@ -28,6 +56,9 @@ pub struct ExportClip {
     /// Start on the global timeline, seconds.
     pub start: f64,
     pub camera_on: bool,
+    /// The camera video playing in this clip, if any (drawn only when `camera_on`).
+    #[serde(default)]
+    pub camera: Option<ExportCamera>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -38,13 +69,26 @@ pub struct ExportParams {
     pub height: u32,
     /// 1 = native size, 2 = double (4K for 1080p).
     pub scale: u32,
-    /// Composite the camera video (requires `camera_video`).
+    /// Composite the camera videos and mix their sound.
     pub with_camera: bool,
-    /// Filled in by the command from project-relative paths, never taken from the UI.
-    #[serde(skip)]
-    pub camera_video: Option<PathBuf>,
+    /// Camera sound, one entry per stretch of video (only used with `with_camera`).
+    #[serde(default)]
+    pub audio: Vec<ExportAudio>,
     #[serde(skip)]
     pub out: PathBuf,
+}
+
+impl ExportParams {
+    /// Every project-relative video path the request names (clips first, then the sound), to be resolved by the command.
+    pub fn video_paths_mut(&mut self) -> impl Iterator<Item = (&String, &mut PathBuf)> {
+        let clips = self
+            .clips
+            .iter_mut()
+            .filter_map(|c| c.camera.as_mut())
+            .map(|c| (&c.video, &mut c.path));
+        let audio = self.audio.iter_mut().map(|a| (&a.video, &mut a.path));
+        clips.chain(audio)
+    }
 }
 
 const BLOCK_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:; media-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'";
@@ -90,7 +134,36 @@ pub fn validate_params(p: &ExportParams) -> Result<(), String> {
         if c.doc.len() > MAX_DOC_BYTES {
             return Err(format!("Clip {} is too large", i + 1));
         }
+        if let Some(cam) = &c.camera {
+            let ok = [cam.src_start, cam.length, cam.zoom, cam.cx, cam.cy]
+                .iter()
+                .all(|v| v.is_finite())
+                && cam.src_start >= 0.0
+                && cam.length >= 0.0
+                && cam.length <= MAX_CLIP_SECONDS
+                && (1.0..=8.0).contains(&cam.zoom)
+                && (0.0..=1.0).contains(&cam.cx)
+                && (0.0..=1.0).contains(&cam.cy);
+            if !ok {
+                return Err(format!("Clip {} has an invalid camera video", i + 1));
+            }
+        }
         end = end.max(c.start + c.duration);
+    }
+    if p.audio.len() > MAX_CLIPS {
+        return Err("Too many camera sounds".into());
+    }
+    for a in &p.audio {
+        let ok = [a.start, a.src_start, a.length]
+            .iter()
+            .all(|v| v.is_finite())
+            && a.start >= 0.0
+            && a.src_start >= 0.0
+            && a.length > 0.0
+            && a.length <= MAX_TOTAL_SECONDS;
+        if !ok {
+            return Err("A camera sound has an invalid start or length".into());
+        }
     }
     if end > MAX_TOTAL_SECONDS {
         return Err("The timeline is longer than 3 hours".into());
@@ -329,6 +402,50 @@ fn find_ffmpeg_with(resource_dir: Option<&Path>, dev: bool) -> Result<PathBuf, S
         }
     }
     Err("ffmpeg not found (development build): install ffmpeg (for example `winget install Gyan.FFmpeg`) or set VLAMAZ_FFMPEG.".into())
+}
+
+/// The bundled `whisper-cli` used for dictation (see `audio.rs`). Same rules as ffmpeg: the installed app only
+/// runs the hash-verified executable it shipped with; a development build also accepts `VLAMAZ_WHISPER`, the
+/// copy staged in `.cache/dev-tools/whisper` and PATH.
+pub fn find_whisper(resource_dir: Option<&Path>) -> Result<PathBuf, String> {
+    find_whisper_with(resource_dir, DEV_FALLBACKS)
+}
+
+fn find_whisper_with(resource_dir: Option<&Path>, dev: bool) -> Result<PathBuf, String> {
+    let exe = if cfg!(windows) {
+        "whisper-cli.exe"
+    } else {
+        "whisper-cli"
+    };
+    if dev {
+        if let Ok(p) = std::env::var("VLAMAZ_WHISPER") {
+            let p = PathBuf::from(p);
+            if p.is_file() {
+                return Ok(p);
+            }
+        }
+    }
+    if let Some(r) = resource_dir {
+        let t = tools_dir(r);
+        let cand = t.join("whisper").join(exe);
+        if cand.is_file() {
+            verify_bundled(&t, "whisper", &cand)?;
+            return Ok(cand);
+        }
+    }
+    if !dev {
+        return Err("Speech recognition is not available in this build.".into());
+    }
+    let staged = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.cache/dev-tools/whisper")
+        .join(exe);
+    if staged.is_file() {
+        return Ok(staged);
+    }
+    if let Some(p) = on_path(&[exe]) {
+        return Ok(p);
+    }
+    Err("whisper-cli not found (development build): run `python -I scripts/lib/fetch_tools.py tools/tools.lock.json windows-x64 .cache/tools .cache/dev-tools` or set VLAMAZ_WHISPER.".into())
 }
 
 // ---------------------------------------------------------------- DevTools protocol client
@@ -648,6 +765,45 @@ fn spawn_camera_decoder(
     ))
 }
 
+/// Does this video have a sound track? (`ffmpeg -i` lists the streams on stderr and then fails for lack of output.)
+async fn has_audio(ffmpeg: &Path, video: &Path) -> bool {
+    let mut cmd = Command::new(ffmpeg);
+    cmd.args(["-hide_banner", "-protocol_whitelist", "file,pipe,fd"])
+        .args(["-format_whitelist", CAMERA_FORMATS])
+        .arg("-i")
+        .arg(video)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    no_window(&mut cmd);
+    match tokio::time::timeout(Duration::from_secs(20), cmd.output()).await {
+        Ok(Ok(out)) => String::from_utf8_lossy(&out.stderr).contains(" Audio:"),
+        _ => false,
+    }
+}
+
+/// The ffmpeg filter graph that places each camera sound on the timeline (input 0 is the picture, the sounds are
+/// inputs 1..) and mixes them. The stretches never overlap, so the mix is a plain sum (`normalize=0`); the track
+/// is padded with silence so it lasts as long as the picture.
+fn audio_graph(sounds: &[&ExportAudio], first_start: f64) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for (k, a) in sounds.iter().enumerate() {
+        let ms = ((a.start - first_start).max(0.0) * 1000.0).round() as u64;
+        parts.push(format!("[{}:a:0]adelay={ms}:all=1[a{k}]", k + 1));
+    }
+    if sounds.len() == 1 {
+        parts.push("[a0]apad[aout]".into());
+    } else {
+        let ins: String = (0..sounds.len()).map(|k| format!("[a{k}]")).collect();
+        parts.push(format!(
+            "{ins}amix=inputs={}:normalize=0:duration=longest,apad[aout]",
+            sounds.len()
+        ));
+    }
+    parts.join(";")
+}
+
 // ---------------------------------------------------------------- the export itself
 
 pub enum ExportEvent {
@@ -658,10 +814,19 @@ pub enum ExportEvent {
     },
 }
 
-const CAM_HELPER: &str = r#"window.__cam=(function(){let el=null,img=null;return{async set(url,r){if(!url||!r){if(el)el.style.display='none';return;}
-if(!el){el=document.createElement('div');el.style.cssText='position:absolute;overflow:hidden;box-sizing:border-box;pointer-events:none;z-index:99999;border-radius:var(--r-xl);border:var(--stroke) solid var(--accent)';
-img=new Image();img.style.cssText='width:100%;height:100%;object-fit:cover;display:block';el.appendChild(img);document.getElementById('mo-root').appendChild(el);}
-el.style.display='block';el.style.left=r.x+'px';el.style.top=r.y+'px';el.style.width=r.w+'px';el.style.height=r.h+'px';img.src=url;try{await img.decode();}catch(e){}}}})();true"#;
+/// Draws a decoded camera frame inside the clip's own camera slot (`.mo-camera`). The SDK has already placed
+/// and styled that element for this frame (the template's radius and border, the user's move, size and look),
+/// so the exported video matches the preview and nothing is styled twice here.
+const CAM_HELPER: &str = r#"window.__cam=(function(){let img=null;return{async set(url,r,c){const el=document.querySelector('.mo-camera');if(!el)return;
+if(!url||!r){el.style.visibility='hidden';return;}
+el.style.visibility='visible';
+if(!img||img.parentNode!==el){img=new Image();img.style.cssText='position:absolute;display:block;max-width:none;max-height:none';el.appendChild(img);}
+img.src=url;try{await img.decode();}catch(e){}
+const fw=el.clientWidth,fh=el.clientHeight,vw=img.naturalWidth,vh=img.naturalHeight;if(!(fw>0&&fh>0&&vw>0&&vh>0))return;
+const z=Math.min(4,Math.max(1,(c&&c.zoom)||1)),cx=c&&c.cx!=null?c.cx:.5,cy=c&&c.cy!=null?c.cy:.5;
+const s=Math.max(fw/vw,fh/vh)*z,W=vw*s,H=vh*s;
+img.style.width=W+'px';img.style.height=H+'px';
+img.style.left=Math.min(0,Math.max(fw-W,fw/2-cx*W))+'px';img.style.top=Math.min(0,Math.max(fh-H,fh/2-cy*H))+'px';}}})();true"#;
 
 fn with_csp(doc: &str) -> String {
     let meta = format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{BLOCK_CSP}\">");
@@ -712,11 +877,15 @@ where
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
 
-    let camera = if params.with_camera {
-        params.camera_video.clone()
-    } else {
-        None
-    };
+    // Camera sound: only the stretches whose file really has an audio track (a screen recording may not).
+    let mut sounds: Vec<&ExportAudio> = Vec::new();
+    if params.with_camera {
+        for a in &params.audio {
+            if has_audio(&ffmpeg, &a.path).await {
+                sounds.push(a);
+            }
+        }
+    }
 
     // ---- encoder
     let mut enc = Command::new(&ffmpeg);
@@ -738,23 +907,22 @@ where
         "-i",
         "-",
     ]);
-    if let Some(cam) = &camera {
+    for a in &sounds {
         enc.args([
             "-ss",
-            &format!("{first_start:.3}"),
+            &format!("{:.3}", a.src_start),
             "-t",
-            &format!("{span:.3}"),
+            &format!("{:.3}", a.length),
             "-format_whitelist",
             CAMERA_FORMATS,
         ])
         .arg("-i")
-        .arg(cam);
+        .arg(&a.path);
     }
     enc.args(["-map", "0:v:0"]);
-    if camera.is_some() {
-        enc.args([
-            "-map", "1:a:0?", "-c:a", "aac", "-b:a", "192k", "-af", "apad",
-        ]);
+    if !sounds.is_empty() {
+        enc.args(["-filter_complex", &audio_graph(&sounds, first_start)])
+            .args(["-map", "[aout]", "-c:a", "aac", "-b:a", "192k"]);
     }
     enc.args([
         "-vf",
@@ -822,7 +990,6 @@ where
         &mut enc_in,
         &params,
         &ffmpeg,
-        camera.as_deref(),
         fps,
         total_frames,
         &cancel,
@@ -876,7 +1043,6 @@ async fn render_all<F>(
     enc_in: &mut tokio::process::ChildStdin,
     params: &ExportParams,
     ffmpeg: &Path,
-    camera: Option<&Path>,
     fps: u32,
     total_frames: u64,
     cancel: &Arc<Notify>,
@@ -945,15 +1111,22 @@ where
         cdp.eval("document.fonts ? document.fonts.ready.then(()=>true) : true")
             .await?;
 
-        let use_cam = camera.is_some() && clip.camera_on;
+        // The video is drawn only while the camera slot is on; past the end of the video the slot is hidden.
+        let cam = clip
+            .camera
+            .as_ref()
+            .filter(|c| params.with_camera && clip.camera_on && c.length > 0.0);
+        let use_cam = cam.is_some();
         let mut decoder = None;
-        if use_cam {
+        let mut crop = "null".to_string();
+        if let Some(c) = cam {
             cdp.eval(CAM_HELPER).await?;
+            crop = json!({ "zoom": c.zoom, "cx": c.cx, "cy": c.cy }).to_string();
             decoder = Some(spawn_camera_decoder(
                 ffmpeg,
-                camera.unwrap(),
-                clip.start,
-                clip.duration,
+                &c.path,
+                c.src_start,
+                c.length.min(clip.duration),
                 fps,
             )?);
         }
@@ -969,7 +1142,7 @@ where
                 }
                 let script = if use_cam {
                     format!(
-                        "(async()=>{{window.__motion.seek({t});const r=window.__motion.cameraAt({t});await window.__cam.set({},r);return true}})()",
+                        "(async()=>{{window.__motion.seek({t});const r=window.__motion.cameraAt({t});await window.__cam.set({},r,{crop});return true}})()",
                         serde_json::to_string(&cam_url).unwrap()
                     )
                 } else {
@@ -1017,6 +1190,15 @@ where
 mod tests {
     use super::*;
 
+    /// The camera frame goes inside the SDK's own slot, which carries the radius, border and placement.
+    #[test]
+    fn camera_helper_uses_the_sdk_slot_and_adds_no_style_of_its_own() {
+        assert!(CAM_HELPER.contains(".mo-camera"));
+        assert!(!CAM_HELPER.contains("border-radius"));
+        assert!(!CAM_HELPER.contains("--accent"));
+        assert!(!CAM_HELPER.contains("--stroke"));
+    }
+
     #[test]
     fn csp_meta_goes_right_after_head() {
         let out =
@@ -1063,6 +1245,7 @@ window.__motion={ready:true,errors:[],seek:function(t){document.getElementById('
             duration: 1.0,
             start,
             camera_on: false,
+            camera: None,
         };
         let dir = std::env::temp_dir().join(format!("vlamaz-export-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1074,7 +1257,7 @@ window.__motion={ready:true,errors:[],seek:function(t){document.getElementById('
             height: 360,
             scale: 1,
             with_camera: false,
-            camera_video: None,
+            audio: vec![],
             out: out.clone(),
         };
         let last = Arc::new(std::sync::Mutex::new(0u64));
@@ -1171,7 +1354,7 @@ window.__motion={ready:true,errors:[],seek:function(t){document.getElementById('
             height: 360,
             scale: 1,
             with_camera: false,
-            camera_video: None,
+            audio: vec![],
             out: PathBuf::new(),
         }
     }
@@ -1181,6 +1364,7 @@ window.__motion={ready:true,errors:[],seek:function(t){document.getElementById('
             duration,
             start,
             camera_on: false,
+            camera: None,
         }
     }
 
@@ -1209,6 +1393,75 @@ window.__motion={ready:true,errors:[],seek:function(t){document.getElementById('
         p.fps = 30;
         p.width = 5000;
         assert!(validate_params(&p).is_err());
+    }
+
+    #[test]
+    fn camera_videos_and_sounds_are_validated() {
+        let cam = |zoom: f64, cx: f64| ExportCamera {
+            video: "assets/library/camera/a.mp4".into(),
+            src_start: 1.0,
+            length: 3.0,
+            zoom,
+            cx,
+            cy: 0.5,
+            path: PathBuf::new(),
+        };
+        let mut c = clip(0.0, 5.0);
+        c.camera = Some(cam(1.5, 0.4));
+        assert!(validate_params(&params(vec![c.clone()])).is_ok());
+        for bad in [
+            cam(0.5, 0.5),
+            cam(1.0, 1.5),
+            cam(f64::NAN, 0.5),
+            cam(9.0, 0.5),
+        ] {
+            c.camera = Some(bad);
+            assert!(validate_params(&params(vec![c.clone()])).is_err());
+        }
+        let snd = |start: f64, len: f64| ExportAudio {
+            video: "assets/library/camera/a.mp4".into(),
+            start,
+            src_start: 0.0,
+            length: len,
+            path: PathBuf::new(),
+        };
+        let mut p = params(vec![clip(0.0, 5.0)]);
+        p.audio = vec![snd(0.0, 5.0), snd(5.0, 2.0)];
+        assert!(validate_params(&p).is_ok());
+        for bad in [snd(-1.0, 1.0), snd(0.0, 0.0), snd(0.0, f64::INFINITY)] {
+            p.audio = vec![bad];
+            assert!(validate_params(&p).is_err());
+        }
+    }
+
+    #[test]
+    fn audio_graph_places_each_sound_on_the_timeline() {
+        let a = |start: f64| ExportAudio {
+            video: String::new(),
+            start,
+            src_start: 0.0,
+            length: 1.0,
+            path: PathBuf::new(),
+        };
+        let (x, y) = (a(0.0), a(12.5));
+        assert_eq!(
+            audio_graph(&[&x], 0.0),
+            "[1:a:0]adelay=0:all=1[a0];[a0]apad[aout]"
+        );
+        assert_eq!(
+            audio_graph(&[&x, &y], 0.0),
+            "[1:a:0]adelay=0:all=1[a0];[2:a:0]adelay=12500:all=1[a1];[a0][a1]amix=inputs=2:normalize=0:duration=longest,apad[aout]"
+        );
+        // the export may start after zero: delays are relative to its first clip
+        assert!(audio_graph(&[&y], 10.0).contains("adelay=2500"));
+    }
+
+    #[test]
+    fn camera_helper_frames_the_video_like_the_preview() {
+        // same arithmetic as `cropBox` in app/src/lib/camera.ts: cover, zoom, centre, never an empty strip
+        assert!(CAM_HELPER.contains("Math.max(fw/vw,fh/vh)*z"));
+        assert!(CAM_HELPER.contains("Math.min(0,Math.max(fw-W,fw/2-cx*W))"));
+        assert!(CAM_HELPER.contains("Math.min(0,Math.max(fh-H,fh/2-cy*H))"));
     }
 
     /// A camera "video" that is really an ffconcat playlist must not be opened, even when the playlist points at a

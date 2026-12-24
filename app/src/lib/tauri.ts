@@ -1,6 +1,8 @@
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { AppSettings, ConnectorInfo, JobEnvelope, ModelInfo, StyleTemplate } from "./types";
+import type { ExportAudioArg, ExportCameraArg } from "./camera";
+import type { AppSettings, AudioStatus, ConnectorInfo, JobEnvelope, LibraryKind, ModelInfo, StyleTemplate } from "./types";
 
 export interface ProjectSummary {
   id: string;
@@ -32,8 +34,17 @@ export const api = {
   write: (project: string, rel: string, content: string) => invoke<void>("project_write", { project, rel, content }),
   exists: (project: string, rel: string) => invoke<boolean>("project_exists", { project, rel }),
   absPath: (project: string, rel: string) => invoke<string>("project_abs_path", { project, rel }),
-  importVideo: (project: string, source: string) => invoke<string>("project_import_video", { project, source }),
-  openFolder: (kind: "connectors" | "projects" | "renders", project?: string) => invoke<void>("open_folder", { kind, project: project ?? null }),
+  importLibrary: (project: string, kind: LibraryKind, source: string) => invoke<string>("project_import_library", { project, kind, source }),
+  removeLibraryFile: (project: string, rel: string) => invoke<void>("project_remove_library_file", { project, rel }),
+  openFolder: (kind: "connectors" | "projects" | "renders" | "audio", project?: string) => invoke<void>("open_folder", { kind, project: project ?? null }),
+
+  audioModels: () => invoke<AudioStatus>("audio_models_list"),
+  audioDownload: (id: string) => invoke<void>("audio_model_download", { id }),
+  audioCancel: (id: string) => invoke<void>("audio_model_cancel", { id }),
+  audioDelete: (id: string) => invoke<void>("audio_model_delete", { id }),
+  audioSelect: (id: string) => invoke<void>("audio_model_select", { id }),
+  /** One 16 kHz mono WAV chunk in (raw bytes, no JSON), its text out. */
+  audioTranscribe: (wav: Uint8Array) => invoke<string>("audio_transcribe", wav),
 
   clipRegister: (html: string) => invoke<string>("clip_register", { html }),
 };
@@ -52,9 +63,24 @@ export function runConnector(
   return invoke<JobEnvelope | null>("connector_run", { ...args, onEvent: ch });
 }
 
-export async function pickVideo(): Promise<string | null> {
-  const r = await open({ multiple: false, filters: [{ name: "Video", extensions: ["mp4", "mov", "mkv", "webm", "m4v"] }] });
-  return typeof r === "string" ? r : null;
+export const VIDEO_EXTENSIONS = ["mp4", "mov", "mkv", "webm", "m4v"];
+export const AUDIO_EXTENSIONS = ["mp3", "wav", "ogg", "m4a", "aac", "flac", "opus"];
+export const extensionsOf = (kind: LibraryKind) => (kind === "effect" ? AUDIO_EXTENSIONS : VIDEO_EXTENSIONS);
+
+/** The file picker for one library tab: any number of files of the right type. */
+export async function pickLibraryFiles(kind: LibraryKind): Promise<string[]> {
+  const r = await open({ multiple: true, filters: [{ name: kind === "effect" ? "Sound" : "Video", extensions: extensionsOf(kind) }] });
+  return Array.isArray(r) ? r : typeof r === "string" ? [r] : [];
+}
+
+/** Calls `handler` for files dropped on the window from the file manager, and for hovering over it. Returns the unsubscribe. */
+export async function onFileDrop(handler: (e: { type: "over" | "leave" | "drop"; x: number; y: number; paths: string[] }) => void): Promise<() => void> {
+  const dpr = window.devicePixelRatio || 1;
+  return getCurrentWebview().onDragDropEvent((ev) => {
+    const p = ev.payload;
+    if (p.type === "leave") handler({ type: "leave", x: 0, y: 0, paths: [] });
+    else handler({ type: p.type === "drop" ? "drop" : "over", x: p.position.x / dpr, y: p.position.y / dpr, paths: p.type === "over" ? [] : p.paths });
+  });
 }
 
 export async function pickFolder(): Promise<string | null> {
@@ -69,11 +95,15 @@ export function clipUrl(id: string): string {
   return navigator.userAgent.includes("Windows") ? `http://clip.localhost/${id}` : `clip://localhost/${id}`;
 }
 
+export type { ExportAudioArg, ExportCameraArg } from "./camera";
+
 export interface ExportClipArg {
   doc: string;
   duration: number;
   start: number;
   camera_on: boolean;
+  /** The camera video of this clip, cut to it. */
+  camera: ExportCameraArg | null;
 }
 
 export interface ExportProgress {
@@ -92,8 +122,7 @@ export const exportApi = {
       fileName: string;
       /** Folder for this export only; null = the Settings folder, else the project's renders folder. */
       outDir: string | null;
-      cameraRel: string | null;
-      params: { clips: ExportClipArg[]; fps: number; width: number; height: number; scale: number; with_camera: boolean };
+      params: { clips: ExportClipArg[]; fps: number; width: number; height: number; scale: number; with_camera: boolean; audio: ExportAudioArg[] };
     },
     onProgress: (p: ExportProgress) => void,
   ): Promise<string> => {

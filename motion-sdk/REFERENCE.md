@@ -47,7 +47,9 @@ Motion.scene({
 5. **Camera.** If the app says `CAMERA: ON`, provide `camera` keyframes (px in canvas units, progress
    `p`) and keep your content OUT of the slot (use `ctx.camera` or the keyframe rectangles). The slot
    may move or resize (e.g. large at the start, small in a corner while a chart needs room). If it
-   says `CAMERA: OFF`, omit `camera` and use the full canvas.
+   says `CAMERA: OFF`, omit `camera` and use the full canvas. The SDK draws the slot (`.mo-camera`)
+   itself, with the radius and border of the style template: never style or move it from your code.
+   The user may move, resize or restyle it afterwards (it is a component named `camera`).
 6. One `Motion.scene(...)` call. No other scripts. No external resources.
 
 ### Visuals: `Motion.visual.*(ctx.root, options)` each returns `{ el, update(k) }`

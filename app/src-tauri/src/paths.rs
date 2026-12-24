@@ -9,6 +9,8 @@ pub struct Paths {
     pub connectors: PathBuf,
     /// Folder holding every project.
     pub projects: PathBuf,
+    /// Downloaded speech models for dictation (`audio-models/`).
+    pub audio_models: PathBuf,
     /// Bundled and user style templates.
     pub styles: PathBuf,
     /// settings.json lives here.
@@ -27,6 +29,7 @@ impl Paths {
             Paths {
                 connectors: root.join("llm-connectors"),
                 projects: root.join("projects"),
+                audio_models: root.join(".vlamaz-dev").join("audio-models"),
                 styles: root.join("style-templates"),
                 data: root.join(".vlamaz-dev"),
                 dev_root: Some(root),
@@ -45,6 +48,7 @@ impl Paths {
             Paths {
                 connectors: data.join("llm-connectors"),
                 projects: docs.join("vlamaz-os-motion-projects"),
+                audio_models: data.join("audio-models"),
                 styles,
                 data,
                 dev_root: None,
@@ -53,7 +57,12 @@ impl Paths {
     }
 
     pub fn ensure(&self) {
-        for d in [&self.connectors, &self.projects, &self.data] {
+        for d in [
+            &self.connectors,
+            &self.projects,
+            &self.data,
+            &self.audio_models,
+        ] {
             let _ = std::fs::create_dir_all(d);
         }
     }

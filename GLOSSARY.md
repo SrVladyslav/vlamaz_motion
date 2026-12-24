@@ -59,6 +59,18 @@ A factor the user applies to a **Component** to make it larger or smaller around
 The minimum distance the user wants between a **Component** and the borders of the video.
 _Avoid_: Padding
 
+**Padding**:
+The space inside a **Component**, between its edge and its content. Set per **Component**, left/right and top/bottom. Not to be confused with the **Edge margin**, which is measured from the borders of the video.
+_Avoid_: Inner margin
+
+**Component properties**:
+The look overrides a user sets on one **Component** in the right panel (text and its color, size, fill, border, corner radius, **Padding**, opacity, and whether it animates in), shown when the **Component** is selected, or sits in a selected **Group** or **Figure**. They are stored with the **Clip**, survive a **Revision** and appear in the exported video. Which ones a **Component** has depends on what it is (a link has only a color).
+_Avoid_: Style, theme override
+
+**Layer order**:
+Which **Component** is drawn in front of which. The list shows the front layer first and the user changes the order by dragging a row or from the menu (bring to front, send to back). A **Group**'s members share the **Group**'s place, and a **Part** is ordered only among the parts of its **Figure**. It also decides what a click in the video selects when two overlap.
+_Avoid_: Z-index, stacking
+
 **Plan**:
 The breakdown of a long pasted script into **Clips**, each with the idea and what it will show, made before any animation is generated. With **Auto plan** the LLM goes straight from **Plan** to generation. With **Manual plan** the user reviews and edits each step first.
 _Avoid_: Outline, storyboard
@@ -72,7 +84,7 @@ An animated arrow between two **Blocks**.
 _Avoid_: Edge, connector
 
 **Style template**:
-A named set of brand design values applied to every **Clip** of a **Project**: global values (palette, corner radii, type, stroke) plus the look of each **Visual**. The default is Vlamaz.
+A named set of brand design values applied to every **Clip** of a **Project**: global values (palette, corner radii, type, stroke) plus the look of the **Camera slot** (corner radius, border color and width) and of each **Visual**. The default is Vlamaz.
 _Avoid_: Theme, skin
 
 **Visual**:
@@ -100,13 +112,33 @@ All **Versions** created by a single user action, such as one confirmed **Plan**
 _Avoid_: Run, session
 
 **Camera slot**:
-The region of the canvas reserved for the presenter's video. It may move or resize within a **Clip** when the animation needs room. A **Project** has a general camera setting, on by default. While it is on, each **Clip** has its own camera switch, also on by default. A **Clip** with its switch off uses the whole canvas and hides the **Camera video** for its duration, while the voice audio keeps playing.
+The region of the canvas reserved for the presenter's video. It may move or resize within a **Clip** when the animation needs room. It is also a **Component** (named Camera): the user can select it, move it, resize it with the **Size multiplier**, keep it away from the borders with an **Edge margin** and change its look (corner radius, border color and width, opacity), per **Clip**. Unlike other **Components** it cannot be put in a **Group**, has no **Layer order** (the video is always on top) and the LLM cannot be asked to change it. Its default look comes from the **Style template**. A **Project** has a general camera setting, on by default. While it is on, each **Clip** has its own camera switch, also on by default. A **Clip** with its switch off uses the whole canvas and hides the **Camera video** for its duration, while the voice audio keeps playing. Placing a **Camera video** on a **Clip** switches its camera on.
 _Avoid_: Webcam box, PiP
 
 **Camera video**:
-The presenter recording the user may attach to a **Project**. It is off by default and, when attached, plays continuously under the **Timeline** and fills the **Camera slot**, cropped to fit when the slot moves or resizes, never restarted.
-_Avoid_: Footage, face cam
+A presenter recording from the **Library**'s Cameras tab, placed on a **Clip**'s camera line in the **Timeline**. It fills the **Camera slot** of that **Clip**, framed by a **Crop** and cut by a **Trim**. A **Camera video** longer than its **Clip** runs on through the following **Clips** (its sound too, even through a **Clip** whose camera switch is off) until it ends or until a **Clip** that has a **Camera video** of its own starts. Placing a long one over such **Clips** asks whether to replace theirs; "no" stops it where theirs begins. Past the end of the video the slot is empty. A **Camera video** is off by default (no video, the slot stays a frame).
+_Avoid_: Footage, face cam, take (the stored placement of a **Camera video** on a **Clip** is its camera take in the code)
+
+**Library**:
+The project's "My elements": files the user uploaded, copied into the project folder, in three tabs. **Cameras** are **Camera videos** to place on the **Timeline**. **Effects** are sound effects, each described by a name, a usage (when to use it) and an effect (what it sounds like), so they can later be added to animations automatically. **Videos** are external videos to use inside the canvas (stored for now, not placed yet). Opened from the "My elements" button under the left panel, it slides up over the generate panel.
+_Avoid_: Assets, media bin, folder
+
+**Crop**:
+How a **Camera video** is framed in the **Camera slot**: it covers the slot, a zoom enlarges it, and the user drags it to choose what stays visible, like cropping a photo for Instagram. Set per placement, never changes the file.
+_Avoid_: Zoom and pan
+
+**Trim**:
+The part of a **Camera video** that plays: a start and an end inside the file. Cutting the start lets the video begin later in the recording. Never changes the file.
+_Avoid_: Cut, length
 
 **Export mode**:
-What an exported video contains. **Animation only** has no **Camera video**. **Animation with camera** has the **Camera video** composited into the **Camera slot**, and is available only when one is attached.
+What an exported video contains. **Animation only** has no **Camera video**. **Animation with camera** has the **Camera videos** composited into the **Camera slots** and their sound mixed in, and is available only when at least one is placed on the **Timeline**.
 _Avoid_: Render type
+
+**Dictation**:
+Speaking into a prompt box instead of typing. The microphone button in the corner of a prompt box records, and the text appears in the box after each pause, where the cursor was. It runs on this computer with the selected **Speech model**.
+_Avoid_: Voice typing, speech input, recording (a recording is the **Camera video**)
+
+**Speech model**:
+A Whisper model file that **Dictation** uses to turn speech into text. The user downloads, selects and deletes them in Settings, Audio. They come in sizes (tiny to large): bigger is more accurate and slower. Medium is the default and is fetched on the first start.
+_Avoid_: Audio model, voice model

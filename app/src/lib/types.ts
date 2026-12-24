@@ -40,7 +40,35 @@ export interface ComponentInfo {
   parentScale?: number;
   /** Parts only: no edge margin, offsets local to the figure. */
   local?: boolean;
+  /** The editable text as authored (`*stars*` kept) or the user's override; only when `caps` has "text". */
+  content?: string;
+  /** Which `_style` fields this component supports (empty for groups). Absent from older clips' reports. */
+  caps?: StyleKey[];
+  /** The user's current `_style` overrides for it. */
+  style?: StyleOverride;
 }
+
+export type StyleKey = "text" | "color" | "bg" | "borderColor" | "borderWidth" | "radius" | "fontSize" | "weight" | "align" | "padX" | "padY" | "w" | "h" | "opacity" | "animate";
+
+/** Per-component look overrides, stored in `props._style[componentId]`. Only the fields the user changed. */
+export type StyleOverride = Partial<{
+  text: string;
+  color: string;
+  bg: string;
+  borderColor: string;
+  borderWidth: number;
+  radius: number;
+  fontSize: number;
+  weight: number;
+  align: "left" | "center" | "right";
+  padX: number;
+  padY: number;
+  w: number;
+  h: number;
+  opacity: number;
+  /** false = no reveal animation. Absent = as the clip's script sets it. */
+  animate: boolean;
+}>;
 
 export type LayoutOffsets = Record<string, { dx: number; dy: number; scale?: number; margin?: number }>;
 
@@ -68,6 +96,8 @@ export interface Clip {
   cameraOn: boolean;
   /** Camera state the current version was generated for (to offer a re-layout). */
   layoutCamera: boolean;
+  /** A camera video that starts at this clip. It runs on into the next clips until another take starts (see lib/camera.ts). */
+  cameraTake?: CameraTake | null;
   versions: VersionRef[];
   /** Index into versions; -1 = nothing generated yet. */
   current: number;
@@ -79,6 +109,41 @@ export interface Clip {
   jobId?: string;
 }
 
+export type LibraryKind = "camera" | "effect" | "video";
+
+/** One uploaded file of the project's "My elements" library. The file lives in the project folder. */
+export interface LibraryItem {
+  id: string;
+  kind: LibraryKind;
+  name: string;
+  /** Relative path inside the project, e.g. "assets/library/camera/intro.mp4". */
+  file: string;
+  /** Seconds. 0 = not measured yet (an older project): treated as unlimited until it is read. */
+  durationSec: number;
+  /** Pixels, for videos only (0 = unknown). */
+  width?: number;
+  height?: number;
+  /** Effects only: when to use the sound (so it can be added to animations automatically one day). */
+  usage?: string;
+  /** Effects only: what the sound does. */
+  effect?: string;
+}
+
+/**
+ * A library video placed on a clip's camera lane, framed and trimmed.
+ * The crop is "Instagram style": the video fills the camera slot, `zoom` >= 1 enlarges it, and (`cx`, `cy`)
+ * (0..1, in the video's own coordinates) is the point that stays at the centre of the slot where the zoom allows.
+ */
+export interface CameraTake {
+  itemId: string;
+  /** Seconds into the source video where it starts and ends (the trim). `outSec` 0 = until the video ends. */
+  inSec: number;
+  outSec: number;
+  zoom: number;
+  cx: number;
+  cy: number;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -86,8 +151,9 @@ export interface Project {
   fps: 30 | 60;
   styleId: string;
   cameraEnabled: boolean;
-  /** Relative path inside the project, e.g. "assets/camera.mp4". */
-  cameraVideo: string | null;
+  /** Older projects: the one camera video of the whole timeline. Moved into `library` and a take on the first clip when the project is opened. */
+  cameraVideo?: string | null;
+  library: LibraryItem[];
   connectorId: string | null;
   model: string | null;
   nextBatch: number;
@@ -105,6 +171,8 @@ export interface StyleTemplate {
     stroke?: { thin: number; normal: number; thick: number };
   };
   visuals?: Record<string, Record<string, string | number | boolean>>;
+  /** Look of the camera slot (the presenter video's frame). Left out = radius.xl, the accent color, the normal stroke. */
+  camera?: { radius?: number; borderColor?: string; borderWidth?: number };
 }
 
 export interface ConnectorInfo {
@@ -134,7 +202,9 @@ export interface AppSettings {
   envNames: string[];
   /** Folder exported videos go to; null = each project's own renders folder. */
   exportDir: string | null;
-  paths: { connectors: string; projects: string };
+  paths: { connectors: string; projects: string; audioModels: string };
+  /** The speech engine (whisper-cli) is available in this build, so dictation can work. */
+  audioEngine: boolean;
   version: string;
   dev: boolean;
 }
@@ -170,4 +240,32 @@ export interface Job {
   createdAt: number;
   log: string;
   error?: string;
+}
+
+/** One speech model of the dictation catalog, as the backend reports it. */
+export interface AudioModel {
+  id: string;
+  label: string;
+  file: string;
+  sizeBytes: number;
+  downloaded: boolean;
+  selected: boolean;
+  isDefault: boolean;
+  /** False = English only. */
+  multilingual: boolean;
+}
+
+export interface AudioStatus {
+  engine: boolean;
+  dir: string;
+  models: AudioModel[];
+  downloading: string[];
+}
+
+export interface AudioDownloadEvent {
+  id: string;
+  state: "progress" | "done" | "error" | "cancelled";
+  done: number;
+  total: number;
+  error: string | null;
 }

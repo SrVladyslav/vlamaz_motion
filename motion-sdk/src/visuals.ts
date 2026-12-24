@@ -123,13 +123,14 @@ export interface TitleOpts extends Box {
   text: string;
   sub?: string;
   size?: number;
+  color?: string;
   align?: "left" | "center" | "right";
 }
 
 export function title(parent: HTMLElement, o: TitleOpts): Visual {
   const size = o.size ?? 96;
   const wrap = div(parent, box(o) + `text-align:${o.align ?? "left"};`);
-  const h = text(wrap, { x: 0, y: 0, w: o.w, text: o.text, size, heading: true, align: o.align });
+  const h = text(wrap, { x: 0, y: 0, w: o.w, text: o.text, size, color: o.color, heading: true, align: o.align });
   h.el.style.position = "relative";
   h.el.style.left = h.el.style.top = "0";
   let s: Visual | null = null;

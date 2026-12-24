@@ -53,6 +53,7 @@ export function AskBox({ clip, targets = [], onClear }: { clip: Clip; targets?: 
       </div>
       <Textarea
         rows={3}
+        dictation
         value={request}
         onChange={(e) => setRequest(e.target.value)}
         onKeyDown={(e) => (e.ctrlKey || e.metaKey) && e.key === "Enter" && send()}

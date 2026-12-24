@@ -4,6 +4,8 @@
 //! A group (`props._groups`) is a parent layer over several components: it has its own offset, size
 //! multiplier and edge margin (stored in `_layout` under the group id) that are composed on top of
 //! its members.
+//! Per-component look overrides (`props._style`: text, colors, border, radius, padding, size, opacity) and the
+//! layer order (`props._order`, back to front) are stored the same way and re-applied on every build and render.
 //! Elements a clip draws itself (plain HTML/SVG appended to the root) are components too: each one
 //! becomes a `custom` component. One with two or more children is a figure: the figure is the parent
 //! component and its children are `part` components nested under it (their offsets are local to it).
@@ -47,7 +49,71 @@ export interface ComponentInfo {
   parentScale?: number;
   /** Parts only: offsets are local to the figure and there is no edge margin. */
   local?: boolean;
+  /** The editable text as authored (`*stars*` kept), or the user's override. Only for components that support `text`. */
+  content?: string;
+  /** Which `_style` fields this component supports (empty for groups). */
+  caps: StyleKey[];
+  /** The user's `_style` overrides for it (only the fields that were set). */
+  style: StyleOverride;
 }
+
+/** Fields a user can override per component, see `props._style`. */
+export const STYLE_KEYS = ["text", "color", "bg", "borderColor", "borderWidth", "radius", "fontSize", "weight", "align", "padX", "padY", "w", "h", "opacity", "animate"] as const;
+export type StyleKey = (typeof STYLE_KEYS)[number];
+export type StyleOverride = Partial<{
+  text: string;
+  color: string;
+  bg: string;
+  borderColor: string;
+  borderWidth: number;
+  radius: number;
+  fontSize: number;
+  weight: number;
+  align: "left" | "center" | "right";
+  padX: number;
+  padY: number;
+  w: number;
+  h: number;
+  opacity: number;
+  /** False = no reveal animation: the component appears whole at its start time. Absent = as the clip's script sets it. */
+  animate: boolean;
+}>;
+
+const GENERIC: StyleKey[] = ["bg", "borderColor", "borderWidth", "radius", "padX", "padY", "opacity"];
+/** What each visual type supports. Custom elements and parts are decided per element (see `capsOf`). */
+const CAPS: Record<string, StyleKey[]> = {
+  text: ["text", "color", "fontSize", "weight", "align", "w", "animate", ...GENERIC],
+  title: ["text", "color", "fontSize", "align", "w", "animate", ...GENERIC],
+  bullets: ["color", "fontSize", "w", "animate", ...GENERIC],
+  block: ["text", "color", "fontSize", "weight", "w", "h", "animate", ...GENERIC],
+  math: ["color", "fontSize", "align", "w", "animate", ...GENERIC],
+  table: GENERIC,
+  bar: GENERIC,
+  line: GENERIC,
+  scatter: GENERIC,
+  matrix: GENERIC,
+  neural: GENERIC,
+  tokens: GENERIC,
+  link: ["color", "opacity"],
+  // the camera slot: its look. Its size is the size multiplier, so no w / h
+  camera: ["radius", "borderColor", "borderWidth", "opacity"],
+};
+/** Overrides that must reach the visual's own options (they change what is built, not just a style). */
+const OPT_MAP: Record<string, Partial<Record<StyleKey, string>>> = {
+  text: { text: "text" },
+  title: { text: "text", fontSize: "size", align: "align", color: "color" },
+  bullets: { fontSize: "size" },
+  block: { text: "text", fontSize: "size", w: "w", h: "h" },
+  link: { color: "color" },
+};
+/** Keys that are applied to the element itself (the rest went into the options). */
+const DOM_SKIP: Record<string, StyleKey[]> = {
+  title: ["text", "fontSize", "align", "color"],
+  bullets: ["fontSize"],
+  block: ["text", "fontSize", "w", "h"],
+  text: ["text"],
+  link: ["color"],
+};
 
 interface Entry {
   id: string;
@@ -73,6 +139,15 @@ interface Entry {
   splits?: boolean;
   /** Scale actually written to the element last time (group and margin included). */
   applied: number;
+  /** Opacity the clip itself wrote last (the user's opacity multiplies it) and the value we wrote over it. */
+  authoredOpacity?: number;
+  writtenOpacity?: string;
+  /** The `text` option the clip gave the visual, as authored. */
+  source?: string;
+  /** A z-index from the layer order is on the element. */
+  zWritten?: boolean;
+  /** Camera only: the box actually written last (offset, size multiplier and margin applied). */
+  placed?: Rect;
 }
 
 interface GroupEntry {
@@ -91,6 +166,8 @@ let counts: Record<string, number> = {};
 let layout: Record<string, Offset> = {};
 let groups: GroupEntry[] = [];
 let rawGroups: unknown = null;
+let styles: Record<string, StyleOverride> = {};
+let order: string[] = [];
 let focusIds: string[] = [];
 let rootEl: HTMLElement | null = null;
 let canvasW = 1920;
@@ -102,7 +179,7 @@ const clampScale = (n: unknown) => (typeof n === "number" && Number.isFinite(n) 
 const clampMargin = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? Math.max(0, Math.min(400, n)) : 0);
 
 /** Called at the start of every build. `raw` is `props._layout` (untrusted, so it is sanitised). */
-export function resetComponents(root: HTMLElement, raw: unknown, W = 1920, H = 1080, rawGroupList: unknown = null): void {
+export function resetComponents(root: HTMLElement, raw: unknown, W = 1920, H = 1080, rawGroupList: unknown = null, rawStyle: unknown = null, rawOrder: unknown = null): void {
   canvasW = W;
   canvasH = H;
   entries = [];
@@ -112,6 +189,8 @@ export function resetComponents(root: HTMLElement, raw: unknown, W = 1920, H = 1
   layout = {};
   groups = [];
   rawGroups = rawGroupList;
+  styles = sanitizeStyles(rawStyle);
+  order = Array.isArray(rawOrder) ? rawOrder.filter((x, i, a): x is string => typeof x === "string" && a.indexOf(x) === i).slice(0, 2000) : [];
   if (raw && typeof raw === "object" && !Array.isArray(raw)) {
     for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
       const o = v as Partial<Offset> | null;
@@ -122,6 +201,170 @@ export function resetComponents(root: HTMLElement, raw: unknown, W = 1920, H = 1
 
 const clean = (s: unknown) => String(s).replace(/\s+/g, " ").trim().slice(0, 60);
 
+const COLOR_RE = /^(#[0-9a-f]{3,8}|(rgb|hsl)a?\([\d\s.,%/-]+\)|var\(--[\w-]+\)|[a-z]{3,24})$/i;
+const num = (v: unknown, min: number, max: number): number | undefined => (typeof v === "number" && Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : undefined);
+
+/** `props._style` is untrusted: keep only known fields with valid, clamped values. */
+function sanitizeStyles(raw: unknown): Record<string, StyleOverride> {
+  const out: Record<string, StyleOverride> = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!v || typeof v !== "object" || Array.isArray(v)) continue;
+    const r = v as Record<string, unknown>;
+    const o: StyleOverride = {};
+    if (typeof r.text === "string") o.text = r.text.slice(0, 2000);
+    for (const k of ["color", "bg", "borderColor"] as const) if (typeof r[k] === "string" && COLOR_RE.test((r[k] as string).trim())) o[k] = (r[k] as string).trim();
+    const set = (k: "borderWidth" | "radius" | "fontSize" | "weight" | "padX" | "padY" | "w" | "h" | "opacity", min: number, max: number) => {
+      const n = num(r[k], min, max);
+      if (n !== undefined) o[k] = n;
+    };
+    set("borderWidth", 0, 40);
+    set("radius", 0, 400);
+    set("fontSize", 8, 400);
+    set("weight", 100, 900);
+    set("padX", 0, 400);
+    set("padY", 0, 400);
+    set("w", 1, 4000);
+    set("h", 1, 4000);
+    set("opacity", 0, 1);
+    if (r.animate === false) o.animate = false;
+    if (r.align === "left" || r.align === "center" || r.align === "right") o.align = r.align;
+    if (Object.keys(o).length) out[id] = o;
+  }
+  return out;
+}
+
+/** The id `register` will give a visual of this type created now (same rule, nothing is registered). */
+function peekId(type: string, opts: Record<string, unknown> | undefined): string {
+  const n = (counts[type] ?? 0) + 1;
+  const wanted = typeof opts?.name === "string" && clean(opts.name) ? clean(opts.name) : "";
+  let id = wanted || `${type}-${n}`;
+  while (entries.some((e) => e.id === id)) id += "-2";
+  return id;
+}
+
+/** Options for a visual about to be built, with the user's text / font size / block size / link color folded in. */
+export function overrideOpts<O extends object>(type: string, o: O): O {
+  const map = OPT_MAP[type];
+  if (!map) return o;
+  const s = styles[peekId(type, o as Record<string, unknown>)];
+  if (!s) return o;
+  const out = { ...o } as Record<string, unknown>;
+  for (const [k, opt] of Object.entries(map)) {
+    const v = s[k as StyleKey];
+    if (v !== undefined) out[opt] = v;
+  }
+  return out as O;
+}
+
+/** `animate: false`: the visual skips its reveal (still hidden before it starts, whole the moment it does). */
+export function applyAnimate(type: string, o: object, v: { update(k: number): void }): void {
+  if (styles[peekId(type, o as Record<string, unknown>)]?.animate !== false || !CAPS[type]?.includes("animate")) return;
+  const reveal = v.update.bind(v);
+  v.update = (k) => reveal(k > 0 ? 1 : 0);
+}
+
+/** Which overrides an element supports: figures (children) only take the box styles, a leaf with text also its text. */
+function capsOf(e: Entry): StyleKey[] {
+  if (e.type !== "custom" && e.type !== "part") return CAPS[e.type] ?? GENERIC;
+  const el = e.visual.el;
+  const svg = typeof SVGElement !== "undefined" && el instanceof SVGElement;
+  if (svg) return ["opacity"];
+  const leaf = el.childElementCount === 0 && !!(el.textContent ?? "").trim();
+  return leaf ? ["text", "color", "fontSize", "weight", "align", "w", "h", ...GENERIC] : ["w", "h", ...GENERIC];
+}
+
+function contentOf(e: Entry): string | undefined {
+  if (!capsOf(e).includes("text")) return undefined;
+  const own = styles[e.id]?.text;
+  if (own !== undefined) return own;
+  if (e.source !== undefined) return e.source;
+  return e.visual.el.childElementCount === 0 ? (e.visual.el.textContent ?? "").slice(0, 2000) : undefined;
+}
+
+/** Writes the user's look overrides to the element. Idempotent: safe to call after every render. */
+function applyStyle(e: Entry): void {
+  const s = styles[e.id];
+  const el = e.visual.el;
+  const skip = DOM_SKIP[e.type] ?? [];
+  const st = el.style;
+  const caps = capsOf(e);
+  const has = (k: StyleKey) => s?.[k] !== undefined && !skip.includes(k) && caps.includes(k);
+  // opacity multiplies what the clip animates: remember the clip's own value, which is whatever it wrote last
+  const cur = st.opacity;
+  if (cur !== e.writtenOpacity) e.authoredOpacity = cur === "" ? undefined : Number(cur);
+  if (!s) {
+    e.writtenOpacity = undefined;
+    return;
+  }
+  if (has("opacity")) {
+    const next = String(Math.round((e.authoredOpacity ?? 1) * (s.opacity as number) * 1000) / 1000);
+    if (st.opacity !== next) st.opacity = next;
+    e.writtenOpacity = st.opacity;
+  } else e.writtenOpacity = undefined;
+  if (has("color")) st.color = s.color!;
+  if (has("fontSize")) st.fontSize = `${s.fontSize}px`;
+  if (has("weight")) st.fontWeight = String(s.weight);
+  if (has("align")) st.textAlign = s.align!;
+  if (has("bg")) st.background = s.bg!;
+  if (has("radius")) st.borderRadius = `${s.radius}px`;
+  if (has("borderWidth")) {
+    st.borderWidth = `${s.borderWidth}px`;
+    st.borderStyle = s.borderWidth ? "solid" : "none";
+  }
+  if (has("borderColor")) {
+    st.borderColor = s.borderColor!;
+    // an element with no border yet gets a visible one
+    if (!has("borderWidth") && (typeof getComputedStyle !== "function" || parseFloat(getComputedStyle(el).borderTopWidth || "0") === 0)) {
+      st.borderWidth = "2px";
+      st.borderStyle = "solid";
+    }
+  }
+  if (has("padX") || has("padY")) {
+    if (has("padY")) {
+      st.paddingTop = st.paddingBottom = `${s.padY}px`;
+    }
+    if (has("padX")) {
+      st.paddingLeft = st.paddingRight = `${s.padX}px`;
+    }
+  }
+  if (has("w")) st.width = `${s.w}px`;
+  if (has("h")) st.height = `${s.h}px`;
+  if (has("text") && (e.type === "custom" || e.type === "part") && el.childElementCount === 0 && el.textContent !== s.text) el.textContent = s.text!;
+}
+
+/**
+ * Layer order: `props._order` lists ids back to front. Each listed id gets a z-index above every unlisted one.
+ * A group's members share the group's slot (their own place in the order only sorts them inside it);
+ * a part is only ordered against the other parts of its figure.
+ */
+function applyOrder(e: Entry): void {
+  // the camera video is always drawn on top of the clip, so the camera has no layer
+  if (e.type === "camera") return;
+  // a figure's parts are ordered among themselves only, so the figure must be its own stacking context
+  if (e.children?.length && e.visual.el.style.isolation !== (order.length ? "isolate" : "")) e.visual.el.style.isolation = order.length ? "isolate" : "";
+  if (!order.length) {
+    if (e.visual.el.style.zIndex && e.zWritten) e.visual.el.style.zIndex = "";
+    e.zWritten = false;
+    return;
+  }
+  const own = order.indexOf(e.id);
+  const slot = e.group && order.includes(e.group) ? order.indexOf(e.group) : own;
+  let z = 0;
+  if (e.parent) z = own >= 0 ? own + 1 : 0;
+  else if (slot >= 0) z = (slot + 1) * 3000 + (own >= 0 ? own + 1 : 0);
+  const el = e.visual.el;
+  if (z === 0) {
+    if (e.zWritten) el.style.zIndex = "";
+    e.zWritten = false;
+    return;
+  }
+  // z-index only works on positioned elements
+  if (typeof getComputedStyle === "function" && getComputedStyle(el).position === "static" && !(typeof SVGElement !== "undefined" && el instanceof SVGElement)) el.style.position = "relative";
+  if (el.style.zIndex !== String(z)) el.style.zIndex = String(z);
+  e.zWritten = true;
+}
+
 type Rect = { x: number; y: number; w: number; h: number };
 
 export function register(type: string, opts: Record<string, unknown>, v: Visual & { rect?: Rect }, forced?: { id: string; name: string; parent?: string }): Entry {
@@ -131,6 +374,7 @@ export function register(type: string, opts: Record<string, unknown>, v: Visual 
   while (entries.some((e) => e.id === id)) id += "-2";
   const name = forced?.name ?? (wanted || `${type} ${n}`);
   const entry: Entry = { id, type, name, visual: v, dx: 0, dy: 0, scale: 1, margin: 0, base: null, applied: 1, parent: forced?.parent };
+  if (typeof opts?.text === "string") entry.source = opts.text.slice(0, 2000);
   if (type === "link") {
     entry.from = byVisual.get((opts.from ?? {}) as object);
     entry.to = byVisual.get((opts.to ?? {}) as object);
@@ -139,7 +383,12 @@ export function register(type: string, opts: Record<string, unknown>, v: Visual 
   byVisual.set(v, id);
   v.el.setAttribute("data-mo-c", id);
   v.el.setAttribute("data-mo-type", type);
-  if (type === "link") return entry;
+  if (type === "link") {
+    applyStyle(entry);
+    applyOrder(entry);
+    return entry;
+  }
+  applyStyle(entry);
   // The authored box: blocks report it, other visuals are measured (offset* ignores transforms).
   entry.base = v.rect ? { ...v.rect } : measure(v.el);
   const off = layout[id];
@@ -150,6 +399,7 @@ export function register(type: string, opts: Record<string, unknown>, v: Visual 
     entry.margin = off.margin ?? 0;
   }
   applyLayout(entry);
+  applyOrder(entry);
   return entry;
 }
 
@@ -180,6 +430,49 @@ export function registerElement(el: HTMLElement, opts: { name?: unknown; parts?:
   const fig = register("custom", { name: named }, { el, update() {} } as Visual);
   fig.auto = auto && !named;
   fig.splits = opts.parts !== false;
+}
+
+/**
+ * The camera slot is a component with the id `camera`. Its authored box changes with the clip's camera keyframes,
+ * so the runtime gives it the current one (`setCameraBase`) before every render; the user's offset, size multiplier
+ * and edge margin are then applied on top, like for any component.
+ */
+export function registerCamera(el: HTMLElement, rect: Rect): void {
+  register("camera", { name: "camera" }, { el, update() {}, rect: { ...rect } } as Visual & { rect?: Rect });
+}
+
+const cameraEntry = (): Entry | undefined => entries.find((e) => e.type === "camera");
+
+/** The camera's authored box now (from the keyframes); the placement is written by the next `reapplyLayout`. */
+export function setCameraBase(rect: Rect): void {
+  const e = cameraEntry();
+  if (e) e.base = { ...rect };
+}
+
+/** An authored camera box with the user's offset, size multiplier and edge margin applied (no DOM change). */
+export function placeCameraRect(rect: Rect): Rect {
+  const e = cameraEntry();
+  if (!e) return rect;
+  const eff = effective({ ...e, base: { ...rect } });
+  return eff ? { ...eff.box } : rect;
+}
+
+/** Where the camera element really is (null when the clip has no camera slot). */
+export function cameraPlaced(): Rect | null {
+  return cameraEntry()?.placed ?? null;
+}
+
+/** What the video drawn in the slot has to copy: the slot's resolved look. */
+export function cameraLook(): { radius: number; borderWidth: number; borderColor: string; opacity: number } | null {
+  const el = cameraEntry()?.visual.el;
+  if (!el || typeof getComputedStyle !== "function") return null;
+  const cs = getComputedStyle(el);
+  return {
+    radius: parseFloat(cs.borderTopLeftRadius) || 0,
+    borderWidth: parseFloat(cs.borderTopWidth) || 0,
+    borderColor: cs.borderTopColor,
+    opacity: Number(cs.opacity) || 0,
+  };
 }
 
 /** After `setup`: figures get their parts (the direct children that draw something). */
@@ -327,6 +620,18 @@ function groupTransform(g: GroupEntry, placed: Placed[]): GroupTransform | null 
 function write(e: Entry, eff: Placed): void {
   const el = e.visual.el;
   e.applied = eff.scale;
+  if (e.type === "camera") {
+    // the slot is placed by its box (the video is cropped to it), not by a CSS transform
+    const r = (n: number) => Math.round(n * 100) / 100;
+    e.placed = { x: r(eff.box.x), y: r(eff.box.y), w: r(eff.box.w), h: r(eff.box.h) };
+    const s = el.style;
+    s.position = "absolute";
+    s.left = `${e.placed.x}px`;
+    s.top = `${e.placed.y}px`;
+    s.width = `${e.placed.w}px`;
+    s.height = `${e.placed.h}px`;
+    return;
+  }
   // CSS scale works around the transform-origin; keep the size multiplier around the centre
   let dx = eff.dx;
   let dy = eff.dy;
@@ -390,7 +695,7 @@ export function finalizeComponents(): void {
     const members: string[] = [];
     for (const mid of o.members) {
       const e = typeof mid === "string" ? entries.find((x) => x.id === mid) : undefined;
-      if (!e || e.type === "link" || e.parent || e.group || members.includes(e.id)) continue;
+      if (!e || e.type === "link" || e.type === "camera" || e.parent || e.group || members.includes(e.id)) continue;
       members.push(e.id);
     }
     if (members.length < 2) continue;
@@ -418,7 +723,11 @@ export function finalizeComponents(): void {
 export function reapplyLayout(): void {
   if (!rootEl) return;
   for (const e of entries) {
-    if (e.base && (e.base.w <= 0 || e.base.h <= 0) && e.type !== "block") {
+    applyStyle(e);
+    applyOrder(e);
+  }
+  for (const e of entries) {
+    if (e.base && (e.base.w <= 0 || e.base.h <= 0) && e.type !== "block" && e.type !== "camera") {
       const b = measure(e.visual.el);
       if (b.w > 0 && b.h > 0) e.base = b;
     }
@@ -499,6 +808,9 @@ export function listComponents(): ComponentInfo[] {
     auto: e.auto || undefined,
     local: e.parent ? true : undefined,
     parentScale: e.parent ? entries.find((x) => x.id === e.parent)?.applied ?? 1 : undefined,
+    content: contentOf(e),
+    caps: capsOf(e),
+    style: { ...(styles[e.id] ?? {}) },
   }));
   for (const g of groups) {
     list.push({
@@ -513,6 +825,8 @@ export function listComponents(): ComponentInfo[] {
       margin: g.margin,
       movable: true,
       members: [...g.members],
+      caps: [],
+      style: {},
     });
   }
   return list;

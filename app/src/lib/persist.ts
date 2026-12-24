@@ -1,5 +1,5 @@
 import { api } from "./tauri";
-import type { Clip, Project } from "./types";
+import type { Clip, LibraryItem, Project } from "./types";
 
 type Persisted = Omit<Clip, "status" | "error" | "jobId">;
 
@@ -17,9 +17,20 @@ export function serializeProject(p: Project): string {
 /** Restores transient fields; a clip that never produced a version starts idle. */
 export function hydrateProject(text: string): Project {
   const raw = JSON.parse(text) as Project;
+  let library = raw.library ?? [];
+  let clips = raw.clips;
+  // Older projects had one camera video under the whole timeline: it becomes a library item and a take on the
+  // first clip, which runs on through every clip (its length is not known yet: it is measured when the project opens).
+  if (raw.cameraVideo && !raw.library) {
+    const item: LibraryItem = { id: uid("lib"), kind: "camera", name: raw.cameraVideo.split("/").pop() ?? "Camera", file: raw.cameraVideo, durationSec: 0 };
+    library = [item];
+    clips = clips.map((c, i) => (i === 0 ? { ...c, cameraTake: { itemId: item.id, inSec: 0, outSec: 0, zoom: 1, cx: 0.5, cy: 0.5 } } : c));
+  }
   return {
     ...raw,
-    clips: raw.clips.map((c) => ({
+    cameraVideo: null,
+    library,
+    clips: clips.map((c) => ({
       ...c,
       status: c.current >= 0 ? "ready" : "idle",
       error: undefined,

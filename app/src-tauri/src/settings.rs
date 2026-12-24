@@ -21,6 +21,10 @@ pub struct Settings {
     pub daily_budget: Option<u32>,
     /// Where exported videos go. `None` = each project's own `renders/` folder.
     pub export_dir: Option<String>,
+    /// Speech model chosen for dictation (a catalog id). `None` = the default, or any downloaded one.
+    pub audio_model: Option<String>,
+    /// The default speech model is fetched automatically once, on the first start; this records that it happened.
+    pub audio_default_fetched: bool,
 }
 
 impl Default for Settings {
@@ -31,6 +35,8 @@ impl Default for Settings {
             max_parallel: 3,
             daily_budget: None,
             export_dir: None,
+            audio_model: None,
+            audio_default_fetched: false,
         }
     }
 }

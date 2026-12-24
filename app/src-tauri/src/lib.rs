@@ -1,3 +1,4 @@
+mod audio;
 mod clipdoc;
 mod connectors;
 mod export;
@@ -11,9 +12,10 @@ use paths::Paths;
 use serde_json::{json, Value};
 use settings::Settings;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::{Notify, Semaphore};
 
@@ -24,6 +26,8 @@ pub struct AppState {
     /// Permits we deliberately hold back when max_parallel is lowered.
     withheld: Mutex<usize>,
     jobs: Mutex<HashMap<String, Arc<Notify>>>,
+    /// Speech model downloads in progress: model id -> cancel flag.
+    downloads: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
 const HARD_MAX_PARALLEL: usize = 8;
@@ -37,7 +41,7 @@ fn settings_snapshot(state: &AppState) -> Settings {
 // ---------------------------------------------------------------- settings & env
 
 #[tauri::command]
-fn settings_get(state: State<AppState>) -> Value {
+fn settings_get(app: AppHandle, state: State<AppState>) -> Value {
     let s = settings_snapshot(&state);
     json!({
         "maxParallel": s.max_parallel,
@@ -47,7 +51,9 @@ fn settings_get(state: State<AppState>) -> Value {
         "paths": {
             "connectors": state.paths.connectors,
             "projects": state.paths.projects,
+            "audioModels": state.paths.audio_models,
         },
+        "audioEngine": export::find_whisper(app.path().resource_dir().ok().as_deref()).is_ok(),
         "version": env!("CARGO_PKG_VERSION"),
         "dev": cfg!(debug_assertions),
     })
@@ -132,6 +138,131 @@ fn env_delete(state: State<AppState>, name: String) -> CmdResult<()> {
     let mut s = state.settings.lock().unwrap();
     s.env_names.retain(|n| *n != name);
     s.save(&state.paths)
+}
+
+// ---------------------------------------------------------------- dictation (speech to text)
+
+fn audio_status(app: &AppHandle, state: &AppState) -> Value {
+    let selected = settings_snapshot(state).audio_model;
+    let downloading: Vec<String> = state.downloads.lock().unwrap().keys().cloned().collect();
+    json!({
+        "engine": export::find_whisper(app.path().resource_dir().ok().as_deref()).is_ok(),
+        "dir": state.paths.audio_models,
+        "models": audio::list(&state.paths.audio_models, selected.as_deref()),
+        "downloading": downloading,
+    })
+}
+
+#[tauri::command]
+fn audio_models_list(app: AppHandle, state: State<AppState>) -> Value {
+    audio_status(&app, &state)
+}
+
+/// Starts a model download in the background. Progress and the outcome arrive as `audio-download` events.
+fn start_model_download(app: &AppHandle, id: &str) -> CmdResult<()> {
+    let spec = audio::spec(id)?;
+    let state = app.state::<AppState>();
+    if audio::is_downloaded(&state.paths.audio_models, spec) {
+        return Ok(());
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut running = state.downloads.lock().unwrap();
+        if running.contains_key(spec.id) {
+            return Ok(());
+        }
+        running.insert(spec.id.to_string(), cancel.clone());
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let dir = app.state::<AppState>().paths.audio_models.clone();
+        let emit = |state: &'static str, done: u64, error: Option<String>| {
+            let _ = app.emit(
+                "audio-download",
+                audio::DownloadEvent {
+                    id: spec.id.to_string(),
+                    state,
+                    done,
+                    total: spec.size,
+                    error,
+                },
+            );
+        };
+        let result = audio::download(&dir, spec.id, &cancel, |done, _| {
+            emit("progress", done, None)
+        })
+        .await;
+        app.state::<AppState>()
+            .downloads
+            .lock()
+            .unwrap()
+            .remove(spec.id);
+        match result {
+            Ok(true) => emit("done", spec.size, None),
+            Ok(false) => emit("cancelled", 0, None),
+            Err(e) => emit("error", 0, Some(e)),
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn audio_model_download(app: AppHandle, id: String) -> CmdResult<()> {
+    start_model_download(&app, &id)
+}
+
+#[tauri::command]
+fn audio_model_cancel(state: State<AppState>, id: String) {
+    if let Some(flag) = state.downloads.lock().unwrap().get(&id) {
+        flag.store(true, Ordering::Relaxed);
+    }
+}
+
+#[tauri::command]
+fn audio_model_delete(state: State<AppState>, id: String) -> CmdResult<()> {
+    if state.downloads.lock().unwrap().contains_key(&id) {
+        return Err("cancel the download first".into());
+    }
+    audio::delete(&state.paths.audio_models, &id)?;
+    let mut s = state.settings.lock().unwrap();
+    if s.audio_model.as_deref() == Some(id.as_str()) {
+        s.audio_model = None;
+        s.save(&state.paths)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn audio_model_select(state: State<AppState>, id: String) -> CmdResult<()> {
+    let spec = audio::spec(&id)?;
+    if !audio::is_downloaded(&state.paths.audio_models, spec) {
+        return Err("download that model first".into());
+    }
+    let mut s = state.settings.lock().unwrap();
+    s.audio_model = Some(id);
+    s.save(&state.paths)
+}
+
+/// One recorded chunk (a 16 kHz mono WAV, sent as the raw request body) in, its text out.
+#[tauri::command]
+async fn audio_transcribe(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> CmdResult<String> {
+    let tauri::ipc::InvokeBody::Raw(wav) = request.body() else {
+        return Err("expected raw audio bytes".into());
+    };
+    let exe = export::find_whisper(app.path().resource_dir().ok().as_deref())?;
+    let selected = settings_snapshot(&state).audio_model;
+    let model = audio::effective_model(&state.paths.audio_models, selected.as_deref())
+        .ok_or("No speech model is downloaded. Open Settings, then Audio.")?;
+    audio::transcribe(
+        &exe,
+        &audio::model_path(&state.paths.audio_models, model),
+        wav,
+    )
+    .await
 }
 
 // ---------------------------------------------------------------- connectors
@@ -340,16 +471,27 @@ fn project_abs_path(state: State<AppState>, project: String, rel: String) -> Cmd
 }
 
 #[tauri::command]
-fn project_import_video(
+fn project_import_library(
     state: State<AppState>,
     project: String,
+    kind: String,
     source: String,
 ) -> CmdResult<String> {
-    projects::import_video(
+    projects::import_library_file(
         &state.paths.projects,
         &project,
+        &kind,
         std::path::Path::new(&source),
     )
+}
+
+#[tauri::command]
+fn project_remove_library_file(
+    state: State<AppState>,
+    project: String,
+    rel: String,
+) -> CmdResult<()> {
+    projects::remove_library_file(&state.paths.projects, &project, &rel)
 }
 
 #[tauri::command]
@@ -362,6 +504,7 @@ fn open_folder(
     let path = match kind.as_str() {
         "connectors" => state.paths.connectors.clone(),
         "projects" => state.paths.projects.clone(),
+        "audio" => state.paths.audio_models.clone(),
         "renders" => projects::safe_join(
             &state.paths.projects,
             &project.ok_or("project required")?,
@@ -396,7 +539,6 @@ async fn export_run(
     project: String,
     file_name: String,
     out_dir: Option<String>,
-    camera_rel: Option<String>,
     mut params: export::ExportParams,
     on_event: Channel<Value>,
 ) -> CmdResult<String> {
@@ -420,17 +562,17 @@ async fn export_run(
         None => projects::safe_join(&state.paths.projects, &project, "renders")?,
     };
     params.out = dir.join(format!("{stem}.mp4"));
-    params.camera_video = match camera_rel {
-        Some(rel) if params.with_camera => {
-            Some(projects::safe_join(&state.paths.projects, &project, &rel)?)
+    // The UI names videos by project-relative path only. Each one is resolved inside the project and checked here.
+    if params.with_camera {
+        for (rel, path) in params.video_paths_mut() {
+            *path = projects::safe_join(&state.paths.projects, &project, rel)?;
+            projects::ensure_video_container(path)?;
         }
-        _ => None,
-    };
-    if params.with_camera && params.camera_video.is_none() {
-        return Err("Camera video missing".into());
-    }
-    if let Some(cam) = &params.camera_video {
-        projects::ensure_video_container(cam)?;
+    } else {
+        for c in params.clips.iter_mut() {
+            c.camera = None;
+        }
+        params.audio.clear();
     }
     let resource_dir = app.path().resource_dir().ok();
     let ffmpeg = export::find_ffmpeg(resource_dir.as_deref())?;
@@ -546,8 +688,25 @@ pub fn run() {
                 sem: Arc::new(Semaphore::new(max)),
                 withheld: Mutex::new(0),
                 jobs: Mutex::new(HashMap::new()),
+                downloads: Mutex::new(HashMap::new()),
             });
             app.manage::<SharedDocs>(Mutex::new(DocStore::default()));
+            // First start: fetch the default speech model once (a model the user deletes later is not fetched again).
+            {
+                let state = app.state::<AppState>();
+                let mut s = state.settings.lock().unwrap();
+                let engine =
+                    export::find_whisper(app.path().resource_dir().ok().as_deref()).is_ok();
+                let any = audio::CATALOG
+                    .iter()
+                    .any(|m| audio::is_downloaded(&state.paths.audio_models, m));
+                if engine && !s.audio_default_fetched && !any {
+                    s.audio_default_fetched = true;
+                    let _ = s.save(&state.paths);
+                    drop(s);
+                    let _ = start_model_download(app.handle(), audio::DEFAULT_MODEL);
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -555,6 +714,12 @@ pub fn run() {
             settings_set_max_parallel,
             settings_set_budget,
             settings_set_export_dir,
+            audio_models_list,
+            audio_model_download,
+            audio_model_cancel,
+            audio_model_delete,
+            audio_model_select,
+            audio_transcribe,
             env_set,
             env_delete,
             connectors_list,
@@ -571,7 +736,8 @@ pub fn run() {
             project_write,
             project_exists,
             project_abs_path,
-            project_import_video,
+            project_import_library,
+            project_remove_library_file,
             open_folder,
             clip_register,
             export_run,

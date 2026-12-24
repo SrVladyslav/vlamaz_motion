@@ -1,6 +1,7 @@
 import {
   Check,
   ChevronDown,
+  ChevronUp,
   Clapperboard,
   FolderOpen,
   FolderPlus,
@@ -17,7 +18,9 @@ import {
   OpenProjectDialog,
   PlanDialog,
 } from "@/components/Dialogs";
+import { CameraDialog } from "@/components/CameraDialog";
 import { ExportDialog } from "@/components/ExportDialog";
+import { DragGhost } from "@/components/LibraryPanel";
 import { LeftPanel } from "@/components/LeftPanel";
 import { Player } from "@/components/Player";
 import { ProcessTab } from "@/components/ProcessTab";
@@ -206,6 +209,8 @@ function BottomPanel() {
     ),
   ).length;
   const failed = jobs.filter((j) => j.status === "failed").length;
+  const libraryOpen = useStore((s) => s.libraryOpen);
+  const setLibraryOpen = useStore((s) => s.setLibraryOpen);
   const tabs = [
     { id: "timeline" as const, label: t("bottom.timeline") },
     {
@@ -216,7 +221,21 @@ function BottomPanel() {
   ];
   return (
     <section className="flex h-[236px] shrink-0 flex-col border-t border-border bg-background">
-      <div className="flex shrink-0 items-center gap-1 border-b border-border px-2">
+      <div className="flex shrink-0 items-center border-b border-border">
+        {/* Sits under the left panel (same width) because that is the panel it slides up over. */}
+        <button
+          onClick={() => setLibraryOpen(!libraryOpen)}
+          aria-expanded={libraryOpen}
+          title={libraryOpen ? t("lib.close") : t("bottom.myElements")}
+          className={cn(
+            "flex h-8 w-[300px] shrink-0 items-center gap-2 border-r border-border px-3 text-xs font-medium transition-colors",
+            libraryOpen ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-white/5 hover:text-foreground",
+          )}
+        >
+          <ChevronUp className={cn("size-4 transition-transform duration-200", libraryOpen && "rotate-180")} />
+          {t("bottom.myElements")}
+        </button>
+        <div className="flex items-center gap-1 px-2">
         {tabs.map((tb) => (
           <button
             key={tb.id}
@@ -246,6 +265,7 @@ function BottomPanel() {
             )}
           </button>
         ))}
+        </div>
       </div>
       {tab === "timeline" ? <Timeline /> : <ProcessTab />}
     </section>
@@ -347,6 +367,8 @@ export default function App() {
           <AddClipDialog />
           <PlanDialog />
           <ExportDialog />
+          <CameraDialog />
+          <DragGhost />
         </>
       ) : (
         <>

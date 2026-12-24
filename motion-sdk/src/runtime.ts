@@ -1,7 +1,7 @@
 import { clamp01, ease, lerp, resolveEase, seg, stagger, type EaseFn, type EaseName } from "./ease";
 import { applyTheme, getStyle, type StyleTemplate } from "./theme";
 import { BASE_CSS } from "./css";
-import { finalizeComponents, reapplyLayout, focusRects, getFocus, listComponents, nudge, pickAt, resetComponents, setFocus, currentLayout } from "./components";
+import { cameraLook, cameraPlaced, finalizeComponents, placeCameraRect, reapplyLayout, registerCamera, setCameraBase, focusRects, getFocus, listComponents, nudge, pickAt, resetComponents, setFocus, currentLayout } from "./components";
 
 export interface CameraKey {
   /** Progress 0..1 through the clip (so the keyframes stretch with the duration). */
@@ -195,12 +195,14 @@ export function scene<P extends Record<string, unknown>, S>(def: SceneDef<P, S>)
   const build = () => {
     root!.innerHTML = "";
     cameraEl = null;
+    resetComponents(root!, (props as Record<string, unknown>)._layout, W, H, (props as Record<string, unknown>)._groups, (props as Record<string, unknown>)._style, (props as Record<string, unknown>)._order);
     if (hasCamera) {
       cameraEl = document.createElement("div");
       cameraEl.className = "mo-camera";
       root!.appendChild(cameraEl);
+      // the camera slot is the first component (id "camera"): the user can move, resize and restyle it
+      registerCamera(cameraEl, cameraAt(def.camera, duration > 0 ? clamp01(lastT / duration) : 0)!);
     }
-    resetComponents(root!, (props as Record<string, unknown>)._layout, W, H, (props as Record<string, unknown>)._groups);
     state = def.setup ? def.setup(makeCtx(lastT)) : (undefined as S);
     finalizeComponents();
     setFocus(getFocus());
@@ -211,12 +213,19 @@ export function scene<P extends Record<string, unknown>, S>(def: SceneDef<P, S>)
     lastT = Math.max(0, Math.min(t, duration));
     const ctx = makeCtx(lastT);
     if (cameraEl && ctx.camera) {
+      // the authored box; `reapplyLayout` below moves it to where the user put it
       const r = ctx.camera;
       cameraEl.style.cssText = `position:absolute;left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;`;
+      setCameraBase(r);
     }
     def.render(ctx, state as S);
     reapplyLayout();
-    post({ type: "frame", t: lastT, camera: ctx.camera, ...focusInfo() });
+    post({ type: "frame", t: lastT, camera: cameraEl ? cameraPlaced() ?? ctx.camera : null, cameraLook: cameraEl ? cameraLook() : null, ...focusInfo() });
+  };
+
+  const placedCamera = (t: number): CameraRect | null => {
+    const r = cameraAt(def.camera, duration > 0 ? clamp01(t / duration) : 0);
+    return r ? placeCameraRect(r) : null;
   };
 
   const handle: MotionHandle = {
@@ -226,7 +235,8 @@ export function scene<P extends Record<string, unknown>, S>(def: SceneDef<P, S>)
     errors: window.__motion?.errors ?? [],
     seek,
     components: () => listComponents(),
-    cameraAt: (t) => (hasCamera ? cameraAt(def.camera, duration > 0 ? clamp01(t / duration) : 0) : null),
+    // where the camera slot is (the user's move and size included): the export draws the video there
+    cameraAt: (t) => (hasCamera ? placedCamera(t) : null),
     setProps(next) {
       props = { ...def.props, ...next } as P;
       handle.props = props;
@@ -273,12 +283,13 @@ export function scene<P extends Record<string, unknown>, S>(def: SceneDef<P, S>)
       else if (m.type === "hash") post({ type: "hash", id: m.id, hash: fnv(root!.innerHTML) });
       else if (m.type === "focus") {
         setFocus(Array.isArray(m.ids) ? m.ids.filter((x: unknown): x is string => typeof x === "string") : typeof m.id === "string" ? m.id : null);
-        post({ type: "frame", t: lastT, camera: cameraAt(def.camera, duration > 0 ? clamp01(lastT / duration) : 0), ...focusInfo() });
+        post({ type: "frame", t: lastT, camera: hasCamera ? placedCamera(lastT) : null, cameraLook: cameraEl ? cameraLook() : null, ...focusInfo() });
       } else if (m.type === "components") post({ type: "components", list: listComponents() });
       else if (m.type === "pick") post({ type: "picked", reqId: m.reqId, id: pickAt(Number(m.x) || 0, Number(m.y) || 0) });
       else if (m.type === "nudge") {
         if (nudge(String(m.id), { dx: num(m.dx), dy: num(m.dy), scale: num(m.scale), margin: num(m.margin) })) {
-          post({ type: "nudged", id: m.id, layout: currentLayout(), ...focusInfo() });
+          // the slot may be what moved: the host draws the video from this box
+          post({ type: "nudged", id: m.id, layout: currentLayout(), camera: cameraEl ? cameraPlaced() : null, cameraLook: cameraEl ? cameraLook() : null, ...focusInfo() });
         }
       }
     } catch (e) {

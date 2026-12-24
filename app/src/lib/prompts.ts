@@ -53,7 +53,7 @@ function durationRules(d: number | null): string {
 
 function cameraRules(on: boolean): string {
   return on
-    ? "CAMERA: ON. Include `camera` keyframes (the presenter's video slot). Keep all content out of the slot."
+    ? "CAMERA: ON. Include `camera` keyframes (the presenter's video slot). Keep all content out of the slot. The SDK draws and styles the slot itself (radius and border come from the style template), and the user may move or resize it: never style `.mo-camera` yourself."
     : "CAMERA: OFF. Do not include `camera`. Use the whole canvas.";
 }
 
@@ -76,7 +76,7 @@ function focusRules(focus: Focus): string {
   const groups = focus.filter((c) => c.type === "group");
   const parts = focus.filter((c) => c.type !== "group" && !isLocalPart(c, focus));
   const figures = parts.filter((c) => c.members?.length);
-  const reserved = "Do not touch the `_layout` or `_groups` props.";
+  const reserved = "Do not touch the `_layout`, `_groups`, `_style` or `_order` props.";
   const common = "Change only what the request asks for: content, size, colors, position, when they appear (their reveal window in render), or remove them if asked. Every other visual, prop and timing must stay exactly as it is.";
   if (groups.length === 0 && parts.length === 1 && figures.length === 1) {
     const f = figures[0];
@@ -147,6 +147,7 @@ function describeComponent(c: ComponentInfo): string {
   if (c.dx || c.dy) lines.push(`the user dragged it by dx=${c.dx}, dy=${c.dy} px (already applied on top of its coordinates; fold it into the coordinates and keep the clip's _layout untouched)`);
   if (c.scale !== 1) lines.push(`the user set a size multiplier ${c.scale} (applied on top of its size; fold it into the sizes and keep the clip's _layout untouched)`);
   if (c.margin) lines.push(`the user asked to keep it at least ${c.margin}px away from the canvas edges (fold that into its position/size)`);
+  if (c.style && Object.keys(c.style).length) lines.push(`the user set these look overrides (applied on top of the clip's own styling; keep the clip's _style untouched and do not undo them): ${JSON.stringify(c.style)}`);
   if (c.from || c.to) lines.push(`link from "${c.from ?? "?"}" to "${c.to ?? "?"}"`);
   return lines.join("\n");
 }
