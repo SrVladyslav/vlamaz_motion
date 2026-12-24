@@ -54,6 +54,11 @@ Motion.scene({
    `360x360`, proportion `1:1`; the user sets them per video format). Make the slot smaller or bigger
    when the layout needs it (the app gives the allowed width range), but EVERY keyframe must keep that
    exact proportion (`w / h`): a clip may use 240x240 and another 480x480, never 400x300 for a 1:1 slot.
+   **Smooth transition.** The user may ask for the slot to glide into the clip from where the previous clip
+   left it. The host does it: during the first moments the SDK draws the slot between that place and your
+   FIRST keyframe, so make the first keyframe the slot's resting place for the opening, and never move or
+   style the slot yourself. When the request says so, keep content out of the stretch the slot sweeps and
+   reveal it once the slot has settled.
 6. One `Motion.scene(...)` call. No other scripts. No external resources.
 
 ### Visuals: `Motion.visual.*(ctx.root, options)` each returns `{ el, update(k) }`
@@ -75,6 +80,15 @@ Motion.scene({
 | `block` | `{x,y,w,h,text,color?,size?}` framed box; `color` = series index 0.. or CSS color |
 | `link` | `{W:ctx.W,H:ctx.H,from:blockA,to:blockB,label?,color?}` animated arrow between two blocks |
 | `math` | `{x,y,latex,size?,align?}` typeset equation (KaTeX), e.g. `"\\frac{a}{b}"` |
+| `code` | `{x,y,w,h?,code,language?,filename?,size?,lineNumbers?,highlight?:[lines],type?}` macOS-style code window, typed out, syntax colored. `language`: js ts python rust bash json sql html. `h` left out = fits the lines. `highlight` = 1-based lines to emphasise (others dim) |
+| `diff` | `{x,y,w,h?,filename?,language?,lines:[{op:"+"\|"-"\|" ",text}],size?}` code change in the same window |
+| `terminal` | `{x,y,w,h?,title?,prompt?,lines:[{type:"cmd"\|"out"\|"err"\|"ok",text}],size?}` shell: `cmd` lines are typed, output appears after them |
+| `browser` | `{x,y,w,h,url,tabs?:[..],heading?,body?,size?}` browser window with address bar; `*stars*` highlight in heading/body |
+| `stat` | `{x,y,w,h?,value,label,prefix?,suffix?,decimals?,delta?,color?,size?}` big number that counts up; `delta` like `"+12%"` |
+| `callout` | `{x,y,w,text,kind?:"note"\|"tip"\|"warning",title?,size?}` highlighted note |
+| `timeline` | `{x,y,w,steps:[label \| {label,sub?}],size?}` steps lighting up along a line |
+| `flow` | `{x,y,w,h,nodes:[label \| {label,color?}],direction?:"row"\|"column",loop?,size?}` chain of boxes with arrows, laid out for you (no coordinates). `loop:true` = cycle back to the first |
+| `pie` | `{x,y,w,h,labels,values,donut?,title?,colors?,size?}` pie / donut with legend |
 
 Every visual option object also takes an optional `name`: a short, unique, human label such as
 `"loss chart"` or `"decoder block"`. ALWAYS pass it: the app lists each visual by that name so the user
@@ -82,9 +96,78 @@ can select it, move it and ask for changes to just that component. Never use the
 (reserved for the app's drag offsets and for the groups the user makes). A group is a named set of
 visuals the user moves and resizes together; keep each visual's `name` stable so groups keep working.
 
+### Pick the right tool (always in this order)
+
+1. **A listed visual fits: use it, with exactly its options.** Never rebuild it by hand.
+   - The speech contains code, a command line, a code change or a URL / web page: use `code`, `terminal`,
+     `diff` or `browser`. NEVER draw a window, title bar or the red/yellow/green dots yourself (the SDK draws
+     them, identical in every clip; hand-drawn windows are rejected).
+   - A window returns `content: {x,y,w,h}` (canvas px of its body): place another visual inside it with that.
+2. **No listed visual fits** (a loss surface, a vector field, a unit circle, a geometry figure...): invent the
+   figure, but build it with `Motion.draw` (next section) so it is dressed in the style template.
+3. Last resort, plain HTML/SVG (see "Things you draw yourself"): only for small decorations, and only with style tokens.
+
+In 2 and 3 NEVER type a hex color, font family or stroke width: use `var(--accent)`, `var(--surface)`, `var(--muted)`,
+`var(--font-heading)`, `var(--stroke)`, `Motion.series(i)`. Then every style template restyles your figure.
+
+### Inventing figures: `Motion.draw`
+
+`const fig = Motion.draw.figure(ctx.root, { name, x, y, w, h, size? })` makes ONE component (give it a clear
+`name`). Everything you add is one part of it and returns `{ update(k) }` (k = reveal 0..1, call it from render).
+Call `fig.axes(...)` first: it sets the data -> pixel mapping the other primitives use.
+
+| Primitive | What it draws |
+|---|---|
+| `fig.axes({xRange:[a,b], yRange:[c,d], xLabel?, yLabel?, grid?, ticks?})` | axes, grid, tick labels; returns `{X(x), Y(y), plot}` |
+| `fig.curve(fn \| [[x,y],..], {color?})` | y = f(x), drawn on |
+| `fig.contour((x,y)=>z, {levels?: n \| [..]})` | level curves: loss surfaces, bowls, any scalar field |
+| `fig.field((x,y)=>[vx,vy], {density?, color?})` | vector / gradient field |
+| `fig.path([[x,y],..], {arrows?, color?, dots?})` | trajectory with a dot per step (gradient descent) |
+| `fig.point(x,y,{label?,color?})`, `fig.arrow([x,y],[x2,y2],{label?,color?})`, `fig.label(x,y,text,{anchor?})` | markers, vectors, annotations |
+| `fig.ellipse(cx,cy,rx,ry,angleDeg?,{fill?,color?})` | ellipse in data units (covariances, Hessian level curves) |
+| `fig.legend([{label,color?}], {x?,y?})` | legend (pixel position inside the figure) |
+
+`color` is a series index (0..) or a CSS color token. Compute all math (function values, gradient steps,
+eigenvectors) in `setup` from `ctx.props`: `props` holds the function parameters, learning rate, start point, steps.
+
+Example, gradient descent on f(x,y) = a x^2 + b y^2 with its curvature (Hessian [[2a,0],[0,2b]]):
+
+```js
+Motion.scene({
+  duration: 12,
+  props: { title: "Gradient descent", xLabel: "w1", yLabel: "w2", eigen: "lambda", a: 1, b: 4, lr: 0.1, steps: 14, start: [-2.5, 1.5] },
+  setup(ctx) {
+    const P = ctx.props, V = Motion.visual;
+    const f = (x, y) => P.a * x * x + P.b * y * y;
+    const fig = Motion.draw.figure(ctx.root, { name: "loss surface", x: 120, y: 200, w: ctx.W - 240, h: ctx.H - 320 });
+    const ax = fig.axes({ xRange: [-3, 3], yRange: [-2, 2], xLabel: P.xLabel, yLabel: P.yLabel });
+    const pts = [P.start];
+    for (let i = 0; i < P.steps; i++) { const [x, y] = pts[i]; pts.push([x - P.lr * 2 * P.a * x, y - P.lr * 2 * P.b * y]); }
+    return {
+      title: V.title(ctx.root, { name: "title", x: 120, y: 60, w: ctx.W - 240, text: P.title }),
+      ax,
+      surface: fig.contour(f, { levels: 7 }),
+      descent: fig.path(pts, { arrows: true }),
+      curvature: fig.ellipse(0, 0, 1 / Math.sqrt(P.a), 1 / Math.sqrt(P.b), 0, { fill: true }),
+      v1: fig.arrow([0, 0], [1, 0], { label: P.eigen + "1 = " + 2 * P.a, color: 1 }),
+      v2: fig.arrow([0, 0], [0, 1], { label: P.eigen + "2 = " + 2 * P.b, color: 2 })
+    };
+  },
+  render(ctx, s) {
+    s.title.update(ctx.seg(0, 0.1));
+    s.ax.update(ctx.seg(0.05, 0.15));
+    s.surface.update(ctx.seg(0.15, 0.4));
+    s.descent.update(ctx.seg(0.4, 0.75));
+    s.curvature.update(ctx.seg(0.75, 0.88));
+    s.v1.update(ctx.seg(0.85, 0.93));
+    s.v2.update(ctx.seg(0.9, 0.98));
+  }
+});
+```
+
 ### Things you draw yourself
 
-Prefer the visuals above. When you must draw something custom (a diagram, shapes, an animated figure)
+Prefer the visuals above, then `Motion.draw`. When you must draw something else by hand (a diagram, shapes, an animated figure)
 build it in `setup` as ONE wrapper element placed with `left`/`top` (`position:absolute`) directly in
 `ctx.root`, put its pieces inside as direct children, and register it:
 `const fig = Motion.component(wrapper, { name: "flow diagram" })`. The app then lists the wrapper as one

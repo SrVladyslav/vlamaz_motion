@@ -31,9 +31,43 @@
     "bar": { "barRadius": 6 },
     "line": { "width": 5 },
     "scatter": { "radius": 11 },
-    "table": { "radius": 12, "headerFill": "rgba(252,167,2,0.14)" },
+    "table": { "radius": 20, "headerFill": "rgba(252,167,2,0.14)" },
     "matrix": { "radius": 4 },
-    "block": { "radius": 12 },
-    "link": { "width": 5 }
+    "block": { "radius": 20 },
+    "link": { "width": 5 },
+    "window": {
+      "radius": 16,
+      "barHeight": 56,
+      "dot": 18,
+      "dotGap": 10,
+      "dotInset": 22,
+      "dotRed": "#FF5F57",
+      "dotYellow": "#FEBC2E",
+      "dotGreen": "#28C840",
+      "padX": 28,
+      "padY": 24,
+      "shadow": "0 24px 60px rgba(0,0,0,.45)"
+    },
+    "code": { "size": 30, "lineHeight": 1.55, "lineNumbers": true },
+    "diff": { "addColor": "#7EE787", "delColor": "#F19586" },
+    "terminal": { "prompt": "$", "promptColor": "#FCA702" },
+    "browser": { "toolbarHeight": 68 },
+    "stat": { "size": 110 },
+    "callout": { "size": 34, "radius": 10 },
+    "timeline": { "size": 30 },
+    "flow": { "size": 32, "arrowWidth": 5 },
+    "pie": { "size": 28, "gap": 4, "donutHole": 0.58 },
+    "draw": {
+      "axisColor": "rgba(255,255,255,.35)",
+      "gridColor": "rgba(255,255,255,.12)",
+      "axisWidth": 2,
+      "curveWidth": 5,
+      "contourWidth": 3,
+      "pointRadius": 9,
+      "arrowHead": 22,
+      "labelSize": 26,
+      "contourFrom": "#21D6EF",
+      "contourTo": "#FCA702"
+    }
   }
 }

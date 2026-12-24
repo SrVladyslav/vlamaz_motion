@@ -1,5 +1,7 @@
 //! Everything about turning an LLM reply into a safe, valid clip document.
 
+import type { SlotState, StyleTemplate } from "./types";
+
 /** The HTML of the first fenced ```html block, or a bare document, or null. */
 export function extractHtml(reply: string): string | null {
   const fenced = /```html\s*\n([\s\S]*?)```/i.exec(reply);
@@ -69,6 +71,27 @@ function withoutComments(html: string): string {
     .replace(/(^|[\s;{}])\/\/[^\n]*/g, "$1");
 }
 
+/** The macOS traffic-light colors: only the SDK's window visuals may draw them. */
+const TRAFFIC_LIGHT = /#(?:ff5f57|febc2e|28c840)\b/i;
+
+const HEX = /#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3})\b/gi;
+const norm = (h: string): string => {
+  let x = h.toLowerCase();
+  if (x.length === 4) x = "#" + x[1] + x[1] + x[2] + x[2] + x[3] + x[3];
+  return x.length === 9 ? x.slice(0, 7) : x;
+};
+
+/**
+ * Hex colors written in the clip that are not part of the style (palette and series). A hand-drawn figure must
+ * use the style's tokens (`var(--accent)`, `Motion.series(i)`), so a different style template restyles it.
+ */
+export function offPaletteColors(html: string, style: Pick<StyleTemplate, "global">): string[] {
+  const allowed = new Set([...Object.values(style.global.palette), ...(style.global.series ?? [])].filter((c) => typeof c === "string" && c.startsWith("#")).map(norm));
+  const found = new Set<string>();
+  for (const m of withoutComments(html).matchAll(HEX)) if (!allowed.has(norm(m[0]))) found.add(norm(m[0]));
+  return [...found];
+}
+
 /** Static checks that need no browser. Returns human-readable problems (empty = fine). */
 export function lintClip(html: string): string[] {
   const problems: string[] = [];
@@ -81,6 +104,9 @@ export function lintClip(html: string): string[] {
   }
   for (const [re, name] of FORBIDDEN) {
     if (re.test(code)) problems.push(`Forbidden: ${name}.`);
+  }
+  if (TRAFFIC_LIGHT.test(code)) {
+    problems.push("Do not draw a macOS window (red/yellow/green dots) by hand. Use Motion.visual.code, terminal, diff or browser: they draw the window, you only pass the content.");
   }
   return problems;
 }
@@ -115,6 +141,8 @@ export interface ClipConfig {
   camera: boolean;
   /** When the camera slot fades in and out, in seconds into the clip (see lib/camera.ts `cameraFades`). */
   cameraFade?: { from?: number; dur?: number; inAt?: number; inDur?: number } | null;
+  /** Smooth transition: the slot starts the clip where the previous clip left it and glides into its own place (see lib/camera.ts `cameraGlides`). */
+  cameraGlide?: { from: SlotState; dur: number } | null;
 }
 
 const safeScript = (s: string) => s.replace(/<\/(script)/gi, "<\\/$1").replace(/<!--/g, "<\\!--");

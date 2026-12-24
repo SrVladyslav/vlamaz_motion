@@ -1,5 +1,5 @@
 import { clipStarts, totalDuration } from "./timeline";
-import type { CameraTake, Clip, LibraryItem } from "./types";
+import type { CameraTake, Clip, LibraryItem, SlotState } from "./types";
 
 /**
  * Camera videos on the timeline.
@@ -104,6 +104,34 @@ export function cameraRuns(clips: Clip[], library: LibraryItem[]): CameraRun[] {
     runs.push(...mine);
   });
   return runs;
+}
+
+/** Whose chain the camera popup of a clip edits. */
+export interface CameraEditTarget {
+  /** The clip that owns the chain: the clip itself, or the earlier clip whose videos play in it. */
+  ownerIndex: number;
+  /** The clip has no take of its own and shows videos of an earlier clip's chain. */
+  inherited: boolean;
+  /** The first video of the owner's chain that plays in the clip. */
+  firstPart: number;
+  /** Parts of the owner's chain that started before the clip. */
+  earlierParts: Set<number>;
+}
+
+/**
+ * What the camera popup of clip `index` edits. A clip that has no take of its own but shows videos that started in an
+ * earlier clip edits that clip's chain (`takeOver` = the clip starts a video of its own instead, cutting the inherited one).
+ */
+export function cameraEditTarget(clips: Clip[], library: LibraryItem[], index: number, takeOver = false): CameraEditTarget {
+  const clip = clips[index];
+  const runs = cameraRuns(clips, library);
+  const parts = clipCameraParts(clips, runs)[index] ?? [];
+  const inherited = !takeOver && !!clip && chainOf(clip, library).length === 0 && parts.length > 0;
+  if (!inherited) return { ownerIndex: index, inherited: false, firstPart: 0, earlierParts: new Set() };
+  const ownerIndex = parts[0].run.ownerIndex;
+  const start = clipStarts(clips)[index];
+  const earlierParts = new Set(runs.filter((r) => r.ownerIndex === ownerIndex && r.tlStart < start - 0.01).map((r) => r.part));
+  return { ownerIndex, inherited: true, firstPart: parts[0].run.part, earlierParts };
 }
 
 /** The run playing at timeline time `t` (the start counts, the end does not). */
@@ -220,6 +248,50 @@ export function cameraFades(clips: Clip[], runs: CameraRun[]): (CameraFade | nul
   });
 }
 
+/** Seconds the slot takes to glide into a clip when the user adds a smooth transition, and the lengths the timeline offers. */
+export const GLIDE_SECONDS = 0.6;
+export const GLIDE_CHOICES = [0.3, 0.6, 1];
+
+/** The slot starts a clip at `from` (where the previous clip leaves it) and reaches its own place after `dur` seconds (the SDK's `CameraGlide`). */
+export interface CameraGlide {
+  from: SlotState;
+  dur: number;
+}
+
+const hasSlot = (c: Clip | undefined, cameraEnabled: boolean): c is Clip => !!c && cameraEnabled && c.cameraOn && c.current >= 0;
+
+/** Whether the cut before clip `index` can have a smooth transition: both clips are generated and show the camera slot. */
+export function glideAvailable(clips: Clip[], index: number, cameraEnabled: boolean): boolean {
+  return index > 0 && hasSlot(clips[index], cameraEnabled) && hasSlot(clips[index - 1], cameraEnabled);
+}
+
+/** The slot's end state of a clip, when it was measured on the version that is current now (an older measure no longer says where the slot ends). */
+export function slotEnd(clip: Clip): SlotState | null {
+  const e = clip.cameraEdges;
+  return e && e.versionId === clip.versions[clip.current]?.id ? e.end : null;
+}
+
+/**
+ * Per clip: how its slot glides in from the previous clip's end state. Null = plain cut (the user did not ask for a
+ * transition, a clip has no slot, or where the previous slot ends is not known yet). The glide never takes more than
+ * half of the clip.
+ */
+export function cameraGlides(clips: Clip[], cameraEnabled: boolean): (CameraGlide | null)[] {
+  return clips.map((c, i) => {
+    if (!(c.cameraGlide && c.cameraGlide > 0) || !glideAvailable(clips, i, cameraEnabled)) return null;
+    const from = slotEnd(clips[i - 1]);
+    const dur = Math.min(c.cameraGlide, c.durationSec / 2);
+    return from && dur > 0.01 ? { from, dur: Math.round(dur * 1000) / 1000 } : null;
+  });
+}
+
+/** A short text that changes when a clip's glide does (to send it to the clip again). */
+export function glideSignature(g: CameraGlide | null): string {
+  if (!g) return "-";
+  const { rect: r, look: l } = g.from;
+  return [g.dur, r.x, r.y, r.w, r.h, l.radius, l.borderWidth, l.borderColor, l.opacity].join("/");
+}
+
 /** The empty stretch at the end of a clip after the last video of a chain finished inside it. */
 export interface CameraVoid {
   ownerClipId: string;
@@ -320,7 +392,12 @@ export interface ExportAudioArg {
  * What the export needs of the camera videos for `exported` (all the clips, or just one of them): per clip the
  * video it shows, and the sound stretches. Sound runs through clips whose camera slot is off, like in the preview.
  */
-export function exportCamera(clips: Clip[], library: LibraryItem[], exported: Clip[]): { perClip: ExportCameraArg[][]; fades: (CameraFade | null)[]; audio: ExportAudioArg[] } {
+export function exportCamera(
+  clips: Clip[],
+  library: LibraryItem[],
+  exported: Clip[],
+  cameraEnabled = true,
+): { perClip: ExportCameraArg[][]; fades: (CameraFade | null)[]; glides: (CameraGlide | null)[]; audio: ExportAudioArg[] } {
   const runs = cameraRuns(clips, library);
   const parts = clipCameraParts(clips, runs);
   const allFades = cameraFades(clips, runs);
@@ -331,6 +408,12 @@ export function exportCamera(clips: Clip[], library: LibraryItem[], exported: Cl
     }),
   );
   const fades = exported.map((c) => allFades[clips.findIndex((x) => x.id === c.id)] ?? null);
+  // a smooth transition needs the clip before it in the video: exporting one clip alone starts with a plain cut
+  const allGlides = cameraGlides(clips, cameraEnabled);
+  const glides = exported.map((c, k) => {
+    const i = clips.findIndex((x) => x.id === c.id);
+    return k > 0 && i > 0 && exported[k - 1].id === clips[i - 1].id ? allGlides[i] ?? null : null;
+  });
   const starts = clipStarts(clips);
   const first = clips.findIndex((x) => x.id === exported[0]?.id);
   const last = clips.findIndex((x) => x.id === exported[exported.length - 1]?.id);
@@ -344,5 +427,5 @@ export function exportCamera(clips: Clip[], library: LibraryItem[], exported: Cl
       if (b - a > 0.01) audio.push({ video: run.item.file, start: a, src_start: run.take.inSec + (a - run.tlStart), length: b - a });
     }
   }
-  return { perClip, fades, audio };
+  return { perClip, fades, glides, audio };
 }

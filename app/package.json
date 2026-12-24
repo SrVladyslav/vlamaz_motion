@@ -8,7 +8,7 @@
     "dev:web": "pnpm --filter @vlamaz/motion-sdk build && vite",
     "build:web": "pnpm --filter @vlamaz/motion-sdk build && tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "pnpm --filter @vlamaz/motion-sdk build && vitest run",
     "tauri": "tauri"
   },
   "dependencies": {

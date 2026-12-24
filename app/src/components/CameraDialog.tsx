@@ -1,8 +1,8 @@
-import { Check, Film, Pause, Play, Plus, Trash2, Upload } from "lucide-react";
+import { Check, CornerDownRight, Film, Pause, Play, Plus, Trash2, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { cameraRuns, chainLength, chainOf, clampCenter, clipCameras, cropBox, MAX_ZOOM, newTake, takeLength, takesInTheWay } from "@/lib/camera";
+import { cameraEditTarget, cameraRuns, chainLength, chainOf, clampCenter, clipCameras, cropBox, MAX_ZOOM, newTake, takeLength, takesInTheWay } from "@/lib/camera";
 import { useT } from "@/i18n";
 import { formatLength } from "@/lib/media";
 import { formatTime } from "@/lib/timeline";
@@ -269,17 +269,21 @@ interface Draft {
   fresh?: boolean;
 }
 
-function Body({ clipId, dropped, addNew, onClose }: { clipId: string; dropped?: string; addNew?: boolean; onClose: () => void }) {
+function Body({ clipId, dropped, addNew, takeOver, onClose }: { clipId: string; dropped?: string; addNew?: boolean; takeOver?: boolean; onClose: () => void }) {
   const t = useT();
   const project = useStore((s) => s.project)!;
   const components = useStore((s) => s.componentsByClip[clipId]);
   const { setCameraChain, addLibraryItem } = useStore.getState();
   const clips = project.clips;
-  const index = clips.findIndex((c) => c.id === clipId);
+  // the clip that was clicked, and the clip whose chain of videos the popup edits (an earlier one when this clip only shows its videos)
+  const clicked = clips.find((c) => c.id === clipId);
+  const clickedIndex = clips.findIndex((c) => c.id === clipId);
+  const target = cameraEditTarget(clips, project.library, clickedIndex, takeOver || !!dropped);
+  const index = target.ownerIndex;
   const clip = clips[index];
   const cameras = useMemo(() => project.library.filter((i) => i.kind === "camera"), [project.library]);
   const runs = cameraRuns(clips, project.library);
-  const shown = clipCameras(clips, runs)[index];
+  const shown = clipCameras(clips, runs)[clickedIndex];
   const hasVideo = !!shown;
   const ownChain = clip ? chainOf(clip, project.library) : [];
   const own = ownChain.length > 0;
@@ -294,7 +298,7 @@ function Body({ clipId, dropped, addNew, onClose }: { clipId: string; dropped?: 
     if (saved.length === 0) return [{ take: null, step: 1 }];
     return addNew ? [...saved, { take: null, step: 1, fresh: true }] : saved;
   });
-  const [active, setActive] = useState(() => (addNew && !dropped && own ? ownChain.length : 0));
+  const [active, setActive] = useState(() => (addNew && !dropped && own ? ownChain.length : target.inherited ? Math.min(target.firstPart, Math.max(0, ownChain.length - 1)) : 0));
   // A drop on a clip that already shows a video asks first.
   const [confirm, setConfirm] = useState<Confirm>(dropped && hasVideo ? "replace" : null);
 
@@ -323,7 +327,7 @@ function Body({ clipId, dropped, addNew, onClose }: { clipId: string; dropped?: 
   };
   const apply = (clear: string[]) => {
     if (takes.length === 0) return;
-    setCameraChain(clipId, takes, { clearTakesOf: clear });
+    setCameraChain(clip.id, takes, { clearTakesOf: clear });
     onClose();
   };
   const accept = () => {
@@ -338,7 +342,7 @@ function Body({ clipId, dropped, addNew, onClose }: { clipId: string; dropped?: 
   const removeTab = () => {
     const left = drafts.filter((_, i) => i !== at);
     if (left.every((d) => !d.take)) {
-      if (own) setCameraChain(clipId, []);
+      if (own) setCameraChain(clip.id, []);
       onClose();
       return;
     }
@@ -401,20 +405,24 @@ function Body({ clipId, dropped, addNew, onClose }: { clipId: string; dropped?: 
     <>
       <DialogHeader>
         <DialogTitle>{t("cam.title")}</DialogTitle>
-        <DialogDescription>{t("cam.for", { clip: clip.name })}</DialogDescription>
+        <DialogDescription>{t("cam.for", { clip: (clicked ?? clip).name })}</DialogDescription>
         <div className="flex items-center gap-1 pt-2" role="tablist" aria-label={t("cam.tabsLabel")}>
-          {drafts.map((_, i) => (
-            <button
-              key={i}
-              role="tab"
-              aria-selected={i === at}
-              onClick={() => setActive(i)}
-              className={cn("flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors", i === at ? "border-primary bg-primary/15 text-foreground" : "border-input text-subtle hover:border-white/30 hover:text-foreground")}
-            >
-              <Film className="size-3" />
-              {t("cam.clipTab", { n: i + 1 })}
-            </button>
-          ))}
+          {drafts.map((_, i) => {
+            const earlier = target.inherited && target.earlierParts.has(i);
+            return (
+              <button
+                key={i}
+                role="tab"
+                aria-selected={i === at}
+                onClick={() => setActive(i)}
+                title={earlier ? t("cam.startedBefore", { clip: clip.name }) : undefined}
+                className={cn("flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors", i === at ? "border-primary bg-primary/15 text-foreground" : "border-input text-subtle hover:border-white/30 hover:text-foreground")}
+              >
+                {earlier ? <CornerDownRight className="size-3" /> : <Film className="size-3" />}
+                {t("cam.clipTab", { n: i + 1 })}
+              </button>
+            );
+          })}
           {canAdd && (
             <button
               onClick={addTab}
@@ -431,6 +439,14 @@ function Body({ clipId, dropped, addNew, onClose }: { clipId: string; dropped?: 
         </div>
       </DialogHeader>
       <DialogBody className="flex flex-col gap-3">
+        {target.inherited && (
+          <div className="flex items-center justify-between gap-3 rounded-lg bg-white/5 px-2.5 py-1.5 text-[11px] leading-snug text-muted-foreground">
+            <span>{t("cam.inheritedNote", { clip: clip.name })}</span>
+            <Button variant="outline" size="sm" className="shrink-0" onClick={() => useStore.getState().openCameraDialog({ clipId, takeOver: true })}>
+              {t("cam.takeOver")}
+            </Button>
+          </div>
+        )}
         {cur.step === 1 ? (
           <>
             <p className="text-xs text-muted-foreground">{t("cam.pick")}</p>
@@ -501,7 +517,7 @@ export function CameraDialog() {
   const close = () => useStore.getState().openCameraDialog(null);
   return (
     <Dialog open={!!dialog} onOpenChange={(o) => !o && close()}>
-      <DialogContent wide>{dialog && <Body key={`${dialog.clipId}:${dialog.itemId ?? ""}:${dialog.addNew ? "new" : ""}`} clipId={dialog.clipId} dropped={dialog.itemId} addNew={dialog.addNew} onClose={close} />}</DialogContent>
+      <DialogContent wide>{dialog && <Body key={`${dialog.clipId}:${dialog.itemId ?? ""}:${dialog.addNew ? "new" : ""}:${dialog.takeOver ? "own" : ""}`} clipId={dialog.clipId} dropped={dialog.itemId} addNew={dialog.addNew} takeOver={dialog.takeOver} onClose={close} />}</DialogContent>
     </Dialog>
   );
 }

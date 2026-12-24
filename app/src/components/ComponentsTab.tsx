@@ -1,4 +1,4 @@
-import { ArrowRight, BarChart3, Camera, ChevronDown, ChevronRight, CircleDot, Folder, Grid3x3, Hexagon, List, MousePointerClick, Move, Network, Rows3, RotateCcw, Shapes, Sigma, Square, Table, Type, TrendingUp, X } from "lucide-react";
+import { ArrowRight, BarChart3, Camera, ChevronDown, ChevronRight, CircleDot, Code2, Folder, Gauge, GitCompare, Globe, Grid3x3, Hexagon, List, MessageSquare, Milestone, MousePointerClick, Move, Network, PieChart, Rows3, RotateCcw, Shapes, Sigma, Square, Table, Terminal, Type, TrendingUp, Workflow, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { AskBox } from "@/components/AskBox";
 import { ComponentProps } from "@/components/ComponentProps";
@@ -28,6 +28,15 @@ const ICON: Record<string, React.ComponentType<{ className?: string }>> = {
   part: Hexagon,
   link: ArrowRight,
   math: Sigma,
+  code: Code2,
+  diff: GitCompare,
+  terminal: Terminal,
+  browser: Globe,
+  stat: Gauge,
+  callout: MessageSquare,
+  timeline: Milestone,
+  flow: Workflow,
+  pie: PieChart,
   camera: Camera,
 };
 

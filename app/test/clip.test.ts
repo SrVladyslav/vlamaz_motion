@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildClipDocument, checkReady, extractHtml, extractJson, lintClip, repairClip } from "../src/lib/clip";
+import { buildClipDocument, checkReady, extractHtml, extractJson, lintClip, offPaletteColors, repairClip } from "../src/lib/clip";
 
 const GOOD = `<!doctype html><html><head><meta charset="utf-8"></head><body><script>
 Motion.scene({ duration: 6, props: { title: "Hi" }, render(ctx){ } });
@@ -141,5 +141,20 @@ describe("checkReady", () => {
     expect(checkReady(ok, { camera: true })).toEqual([]);
     const out = { ...info, camera: [{ p: 0, x: 1800, y: 100, w: 500, h: 300 }] };
     expect(checkReady(out, { camera: true }).join()).toMatch(/outside/);
+  });
+});
+
+describe("window chrome and style tokens", () => {
+  it("rejects a hand-drawn macOS window, and points to the visuals", () => {
+    const hand = GOOD.replace("<body>", '<body><div style="background:#FF5F57;border-radius:50%"></div>');
+    expect(lintClip(hand).join(" ")).toMatch(/Motion\.visual\.code/);
+    expect(lintClip(GOOD.replace("<body>", "<body><!-- #ff5f57 -->"))).toEqual([]);
+  });
+
+  it("lists hex colors that are not in the style (palette or series)", () => {
+    const style = { global: { palette: { accent: "#FCA702", text: "#F7F7F7" }, series: ["#21D6EF"], radius: {}, font: { heading: "Rubik", body: "Poppins" } } };
+    const html = GOOD.replace("<body>", '<body><i style="color:#fca702"></i><i style="color:#21d6ef"></i><i style="color:#f00"></i><i style="color:#123456"></i>');
+    expect(offPaletteColors(html, style).sort()).toEqual(["#123456", "#ff0000"]);
+    expect(offPaletteColors(GOOD, style)).toEqual([]);
   });
 });

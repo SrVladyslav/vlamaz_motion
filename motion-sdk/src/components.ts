@@ -94,6 +94,16 @@ const CAPS: Record<string, StyleKey[]> = {
   matrix: GENERIC,
   neural: GENERIC,
   tokens: GENERIC,
+  // the window family: the title bar and body are the SDK's, so only the content and the box can change
+  code: ["text", "fontSize", "w", "h", "animate", "opacity"],
+  diff: ["fontSize", "w", "h", "animate", "opacity"],
+  terminal: ["fontSize", "w", "h", "animate", "opacity"],
+  browser: ["w", "h", "animate", "opacity"],
+  stat: ["color", "w", "h", "animate", ...GENERIC],
+  callout: ["fontSize", "w", "animate", ...GENERIC],
+  timeline: ["fontSize", "w", "animate", "opacity"],
+  flow: ["w", "h", "animate", "opacity"],
+  pie: GENERIC,
   link: ["color", "opacity"],
   // the camera slot: its look. Its size is the size multiplier, so no w / h
   camera: ["radius", "borderColor", "borderWidth", "opacity"],
@@ -105,6 +115,14 @@ const OPT_MAP: Record<string, Partial<Record<StyleKey, string>>> = {
   bullets: { fontSize: "size" },
   block: { text: "text", fontSize: "size", w: "w", h: "h" },
   link: { color: "color" },
+  code: { text: "code", fontSize: "size", w: "w", h: "h" },
+  diff: { fontSize: "size", w: "w", h: "h" },
+  terminal: { fontSize: "size", w: "w", h: "h" },
+  browser: { w: "w", h: "h" },
+  stat: { color: "color", w: "w", h: "h" },
+  callout: { fontSize: "size", w: "w" },
+  timeline: { fontSize: "size", w: "w" },
+  flow: { w: "w", h: "h" },
 };
 /** Keys that are applied to the element itself (the rest went into the options). */
 const DOM_SKIP: Record<string, StyleKey[]> = {
@@ -113,6 +131,14 @@ const DOM_SKIP: Record<string, StyleKey[]> = {
   block: ["text", "fontSize", "w", "h"],
   text: ["text"],
   link: ["color"],
+  code: ["text", "fontSize", "w", "h"],
+  diff: ["fontSize", "w", "h"],
+  terminal: ["fontSize", "w", "h"],
+  browser: ["w", "h"],
+  stat: ["color", "w", "h"],
+  callout: ["fontSize", "w"],
+  timeline: ["fontSize", "w"],
+  flow: ["w", "h"],
 };
 
 interface Entry {
@@ -374,7 +400,9 @@ export function register(type: string, opts: Record<string, unknown>, v: Visual 
   while (entries.some((e) => e.id === id)) id += "-2";
   const name = forced?.name ?? (wanted || `${type} ${n}`);
   const entry: Entry = { id, type, name, visual: v, dx: 0, dy: 0, scale: 1, margin: 0, base: null, applied: 1, parent: forced?.parent };
+  // the editable text: `text`, or the `code` of a code window
   if (typeof opts?.text === "string") entry.source = opts.text.slice(0, 2000);
+  else if (type === "code" && typeof opts?.code === "string") entry.source = opts.code.slice(0, 2000);
   if (type === "link") {
     entry.from = byVisual.get((opts.from ?? {}) as object);
     entry.to = byVisual.get((opts.to ?? {}) as object);

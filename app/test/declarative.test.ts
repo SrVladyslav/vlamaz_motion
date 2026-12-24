@@ -38,6 +38,19 @@ describe("director output", () => {
     expect(lines[2]).toContain("text - Output logits");
   });
 
+  it("keeps the code-family, widget and custom visuals instead of turning them into text", () => {
+    const out = normalizeDirector({
+      clips: [{ title: "t", script: ["code", "diff", "terminal", "browser", "stat", "callout", "timeline", "flow", "pie", "custom"].map((visual, i) => ({ at: i / 10, visual, content: "x" })) }],
+    });
+    const kinds = out[0].idea.split("\n").map((l) => /%: (\w+) -/.exec(l)![1]);
+    expect(kinds).toEqual(["code", "diff", "terminal", "browser", "stat", "callout", "timeline", "flow", "pie", "custom"]);
+  });
+
+  it("the director is told to prefer the window visuals and to use custom only when nothing fits", () => {
+    expect(DIRECTOR_SYSTEM).toMatch(/"code" \/ "terminal" \/ "diff" \/ "browser"/);
+    expect(DIRECTOR_SYSTEM).toContain("custom");
+  });
+
   it("rejects non-plans and clamps duration", () => {
     expect(normalizeDirector(null)).toEqual([]);
     expect(normalizeDirector({ clips: "x" })).toEqual([]);

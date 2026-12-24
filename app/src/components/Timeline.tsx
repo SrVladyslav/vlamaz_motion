@@ -1,9 +1,10 @@
-import { Check, ChevronDown, Camera, CameraOff, CircleAlert, Film, Loader2, Plus, Sunset, Timer } from "lucide-react";
+import { Check, ChevronDown, Camera, CameraOff, CircleAlert, Film, Loader2, Plus, RefreshCw, Spline, Sunset, Timer, X } from "lucide-react";
 import { useRef } from "react";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useStore } from "@/lib/store";
-import { cameraRuns, cameraVoids, clipCameraParts } from "@/lib/camera";
+import { cameraRuns, cameraVoids, clipCameraParts, GLIDE_CHOICES, GLIDE_SECONDS, glideAvailable, slotEnd } from "@/lib/camera";
+import { glideRevisionRequest } from "@/lib/prompts";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { clipStarts, formatTime, roundTenth, totalDuration } from "@/lib/timeline";
 import type { Clip } from "@/lib/types";
@@ -22,7 +23,7 @@ export function Timeline() {
   const playhead = useStore((s) => s.playhead);
   const selected = useStore((s) => s.selectedClipId);
   const drag = useStore((s) => s.libraryDrag);
-  const { select, setPlayhead, setClipDuration, commit, openAddDialog, setZoom, openCameraDialog, setNotice, setCameraFade, syncClipToCamera, patchClip } = useStore.getState();
+  const { select, setPlayhead, setClipDuration, commit, openAddDialog, setZoom, openCameraDialog, setNotice, setCameraFade, setCameraGlide, syncClipToCamera, patchClip, revise } = useStore.getState();
   const scroller = useRef<HTMLDivElement>(null);
 
   const clips = project.clips;
@@ -238,6 +239,66 @@ export function Timeline() {
               <Plus className="size-3" />
             </button>
           ))}
+
+          {/* smooth transitions: right above the insertion point of a cut between two clips that both show the camera slot */}
+          {clips.map((c, i) => {
+            if (!glideAvailable(clips, i, project.cameraEnabled)) return null;
+            const on = !!c.cameraGlide;
+            const pos = "absolute top-[64px] z-10 flex size-5 -translate-x-1/2 items-center justify-center rounded-full border transition-colors";
+            const style = { left: starts[i] * zoom };
+            if (!on) {
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  title={t("timeline.glideAdd")}
+                  onClick={() => setCameraGlide(c.id, GLIDE_SECONDS)}
+                  className={cn(pos, "border-input bg-background text-muted-foreground hover:border-cyan hover:bg-cyan hover:text-background")}
+                  style={style}
+                >
+                  <Spline className="size-3" />
+                </button>
+              );
+            }
+            return (
+              <DropdownMenu key={c.id}>
+                <DropdownMenuTrigger asChild>
+                  <button type="button" title={t("timeline.glideOn", { seconds: c.cameraGlide! })} className={cn(pos, "border-cyan bg-cyan text-background data-[state=open]:ring-2 data-[state=open]:ring-cyan/40")} style={style}>
+                    <Spline className="size-3" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent className="min-w-64">
+                  <div className="px-2 py-1 text-[11px] text-subtle">{t("timeline.glideLength")}</div>
+                  {GLIDE_CHOICES.map((d) => (
+                    <DropdownMenuItem key={d} onSelect={() => setCameraGlide(c.id, d)}>
+                      <span className="font-mono tabular-nums">
+                        {d}
+                        {t("unit.s")}
+                      </span>
+                      {c.cameraGlide === d && <Check className="ml-auto" />}
+                    </DropdownMenuItem>
+                  ))}
+                  <DropdownMenuItem
+                    disabled={!slotEnd(clips[i - 1])}
+                    onSelect={() => {
+                      const from = slotEnd(clips[i - 1]);
+                      if (from) revise(c.id, glideRevisionRequest(from, Math.min(c.cameraGlide!, c.durationSec / 2)));
+                    }}
+                  >
+                    <RefreshCw />
+                    <span className="flex flex-col">
+                      <span className="font-medium">{t("timeline.glideAdapt")}</span>
+                      <span className="text-[11px] opacity-70">{t("timeline.glideAdaptHint")}</span>
+                    </span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setCameraGlide(c.id, undefined)}>
+                    <X />
+                    <span className="font-medium">{t("timeline.glideRemove")}</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            );
+          })}
 
           {/* playhead */}
           <div className="pointer-events-none absolute bottom-0 top-0 z-20 w-px bg-primary" style={{ left: playhead * zoom }}>

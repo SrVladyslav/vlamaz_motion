@@ -17,10 +17,10 @@ export interface Box {
   h?: number;
 }
 
-const SVG_NS = "http://www.w3.org/2000/svg";
-const LINE = "rgba(255,255,255,.14)";
+export const SVG_NS = "http://www.w3.org/2000/svg";
+export const LINE = "rgba(255,255,255,.14)";
 
-function div(parent: HTMLElement, css: string, cls?: string): HTMLElement {
+export function div(parent: HTMLElement, css: string, cls?: string): HTMLElement {
   const d = document.createElement("div");
   d.style.cssText = css;
   if (cls) d.className = cls;
@@ -28,20 +28,20 @@ function div(parent: HTMLElement, css: string, cls?: string): HTMLElement {
   return d;
 }
 
-function box(o: Box): string {
+export function box(o: Box): string {
   return `position:absolute;left:${o.x}px;top:${o.y}px;${o.w != null ? `width:${o.w}px;` : ""}${
     o.h != null ? `height:${o.h}px;` : ""
   }`;
 }
 
-function sv_(tag: string, attrs: Record<string, string | number> = {}, parent?: Element): SVGElement {
+export function sv_(tag: string, attrs: Record<string, string | number> = {}, parent?: Element): SVGElement {
   const e = document.createElementNS(SVG_NS, tag) as SVGElement;
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
   parent?.appendChild(e);
   return e;
 }
 
-function svgRoot(parent: HTMLElement, o: Box & { w: number; h: number }): SVGSVGElement {
+export function svgRoot(parent: HTMLElement, o: Box & { w: number; h: number }): SVGSVGElement {
   const s = document.createElementNS(SVG_NS, "svg") as SVGSVGElement;
   s.setAttribute("width", String(o.w));
   s.setAttribute("height", String(o.h));
@@ -60,7 +60,7 @@ export function parseHighlight(s: string): { text: string; hl: boolean }[] {
   return out;
 }
 
-function fillRuns(el: HTMLElement, runs: { text: string; hl: boolean }[], visible = Infinity) {
+export function fillRuns(el: HTMLElement, runs: { text: string; hl: boolean }[], visible = Infinity) {
   el.textContent = "";
   let left = visible;
   for (const r of runs) {
@@ -78,7 +78,7 @@ function fillRuns(el: HTMLElement, runs: { text: string; hl: boolean }[], visibl
   }
 }
 
-const fade = (el: HTMLElement, k: number, dy = 14) => {
+export const fade = (el: HTMLElement, k: number, dy = 14) => {
   el.style.opacity = String(clamp01(k));
   el.style.transform = `translateY(${(1 - clamp01(k)) * dy}px)`;
 };

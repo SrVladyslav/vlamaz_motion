@@ -102,6 +102,13 @@ export interface Clip {
   cameraThen?: CameraTake[];
   /** The camera slot fades out when the last video of this clip's chain ends (instead of staying an empty frame). */
   cameraFade?: boolean;
+  /**
+   * Smooth transition: seconds the camera slot takes to glide into this clip from where the previous clip leaves it
+   * (undefined = a plain cut). See lib/camera.ts `cameraGlides`.
+   */
+  cameraGlide?: number;
+  /** Where the slot is at the start and at the end of the current version, as the clip reported it (what the next clip glides from). */
+  cameraEdges?: CameraEdges;
   versions: VersionRef[];
   /** Index into versions; -1 = nothing generated yet. */
   current: number;
@@ -111,6 +118,19 @@ export interface Clip {
   status: ClipStatus;
   error?: string;
   jobId?: string;
+}
+
+/** The camera slot at one moment, in the clip's canvas pixels (the SDK's `SlotState`). */
+export interface SlotState {
+  rect: { x: number; y: number; w: number; h: number };
+  look: { radius: number; borderWidth: number; borderColor: string; opacity: number };
+}
+
+/** The slot at the start and the end of one version of a clip. `versionId` ties it to the version it was measured from. */
+export interface CameraEdges {
+  versionId: string;
+  start: SlotState;
+  end: SlotState;
 }
 
 export type LibraryKind = "camera" | "effect" | "video";

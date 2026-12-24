@@ -4,8 +4,9 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label, Segmented } from "@/components/ui/form";
 import { useT } from "@/i18n";
-import { cameraRuns, exportCamera } from "@/lib/camera";
+import { cameraRuns, exportCamera, glideAvailable, slotEnd } from "@/lib/camera";
 import { buildClipDocument, type ClipConfig } from "@/lib/clip";
+import { measureEdges } from "@/lib/sandbox";
 import { SDK_JS, useStore } from "@/lib/store";
 import { exportApi, pickFolder, type ExportClipArg, type ExportProgress } from "@/lib/tauri";
 import { clipStarts } from "@/lib/timeline";
@@ -78,7 +79,20 @@ export function ExportDialog() {
       const starts = clipStarts(project.clips);
       const withCamera = mode === "camera" && cameraAvailable;
       const args: ExportClipArg[] = [];
-      const cam = exportCamera(project.clips, project.library, clips);
+      // A smooth transition glides from where the previous clip's slot ends. Clips never opened in the preview have not
+      // said so yet: ask them now, so a transition never drops out of the video.
+      let measured = project.clips;
+      for (const [i, c] of project.clips.entries()) {
+        const before = project.clips[i - 1];
+        if (!c.cameraGlide || !glideAvailable(project.clips, i, project.cameraEnabled) || slotEnd(before)) continue;
+        const beforeHtml = await getClipHtml(before);
+        const versionId = before.versions[before.current]?.id;
+        const edges = beforeHtml && versionId ? await measureEdges(beforeHtml, { sdk: SDK_JS, style, W: canvas.w, H: canvas.h, duration: before.durationSec, props: before.props ?? undefined }) : null;
+        if (!edges) continue;
+        useStore.getState().setCameraEdges(before.id, edges);
+        measured = measured.map((x) => (x.id === before.id ? { ...x, cameraEdges: { versionId, ...edges } } : x));
+      }
+      const cam = exportCamera(measured, project.library, clips, project.cameraEnabled);
       for (const [ci, c] of clips.entries()) {
         const html = await getClipHtml(c);
         if (!html) throw new Error(t("export.errNoContent", { name: c.name }));
@@ -90,6 +104,7 @@ export function ExportDialog() {
           style,
           camera: project.cameraEnabled && c.cameraOn,
           cameraFade: cam.fades[ci],
+          cameraGlide: cam.glides[ci],
         };
         // Start is the clip's time on the *project* timeline, so the camera video lines up with the voice.
         args.push({ doc: buildClipDocument(html, cfg, SDK_JS), duration: c.durationSec, start: starts[project.clips.findIndex((x) => x.id === c.id)], camera_on: project.cameraEnabled && c.cameraOn, camera: withCamera ? cam.perClip[ci] : [] });

@@ -2,6 +2,7 @@ import { clamp01, ease, lerp, resolveEase, seg, stagger, type EaseFn, type EaseN
 import { applyTheme, getStyle, type StyleTemplate } from "./theme";
 import { BASE_CSS } from "./css";
 import { cameraLook, cameraPlaced, finalizeComponents, placeCameraRect, reapplyLayout, registerCamera, setCameraBase, focusRects, getFocus, listComponents, nudge, pickAt, resetComponents, setFocus, currentLayout } from "./components";
+import { glideAt, glideProgress, lerpRect, toGlide, type CameraGlide, type SlotEdges, type SlotState } from "./glide";
 
 export interface CameraKey {
   /** Progress 0..1 through the clip (so the keyframes stretch with the duration). */
@@ -32,6 +33,8 @@ export interface MotionConfig {
   camera: boolean;
   /** The camera slot fades in and out at these times in the clip; the host may change it with a `cameraFade` message. */
   cameraFade?: CameraFade | null;
+  /** Smooth transition: the slot starts this clip where the previous clip left it and glides into its own place. The host may change it with a `cameraGlide` message. */
+  cameraGlide?: CameraGlide | null;
 }
 
 /**
@@ -214,6 +217,38 @@ export function scene<P extends Record<string, unknown>, S>(def: SceneDef<P, S>)
   let lastT = 0;
   let cameraEl: HTMLElement | null = null;
   let camFade = toFade(cfg.cameraFade);
+  let camGlide = toGlide(cfg.cameraGlide);
+  /** The slot as the clip and the user place it at `lastT`, before any glide or fade (what the next clip glides from). */
+  let restState: SlotState | null = null;
+  /** The slot while it glides in (null once it has arrived, or when there is no glide). */
+  let glided: SlotState | null = null;
+
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+
+  /** After the layout: remembers the slot's own state and, during the glide, draws it between the previous clip's state and its own. */
+  const applyCameraGlide = () => {
+    glided = null;
+    if (!cameraEl) return;
+    const rect = cameraPlaced();
+    const look = cameraLook();
+    if (!rect || !look) return;
+    restState = { rect, look };
+    if (!camGlide || lastT >= camGlide.dur) return;
+    const s = glideAt(camGlide, restState, lastT);
+    glided = { rect: { x: r2(s.rect.x), y: r2(s.rect.y), w: r2(s.rect.w), h: r2(s.rect.h) }, look: s.look };
+    const st = cameraEl.style;
+    st.left = `${glided.rect.x}px`;
+    st.top = `${glided.rect.y}px`;
+    st.width = `${glided.rect.w}px`;
+    st.height = `${glided.rect.h}px`;
+    st.borderRadius = `${Math.round(s.look.radius * 100) / 100}px`;
+    st.borderWidth = `${Math.round(s.look.borderWidth * 100) / 100}px`;
+    st.borderColor = s.look.borderColor;
+    st.opacity = String(Math.round(s.look.opacity * 1000) / 1000);
+  };
+
+  /** Where the slot is drawn now (the glide included). */
+  const shownCamera = (): CameraRect | null => glided?.rect ?? cameraPlaced();
 
   /** After the layout: the slot fades in and out when the host said so (the video drawn over it copies the opacity). */
   const applyCameraFade = () => {
@@ -268,13 +303,30 @@ export function scene<P extends Record<string, unknown>, S>(def: SceneDef<P, S>)
     }
     def.render(ctx, state as S);
     reapplyLayout();
+    applyCameraGlide();
     applyCameraFade();
-    post({ type: "frame", t: lastT, camera: cameraEl ? cameraPlaced() ?? ctx.camera : null, cameraLook: cameraEl ? cameraLook() : null, ...focusInfo() });
+    post({ type: "frame", t: lastT, camera: cameraEl ? shownCamera() ?? ctx.camera : null, cameraLook: cameraEl ? cameraLook() : null, ...focusInfo() });
   };
 
-  const placedCamera = (t: number): CameraRect | null => {
+  /** The slot's place at `t`: the glide included, unless `own` asks for the clip's own place (what a neighbour glides from). */
+  const placedCamera = (t: number, own = false): CameraRect | null => {
     const r = cameraAt(def.camera, duration > 0 ? clamp01(t / duration) : 0);
-    return r ? placeCameraRect(r) : null;
+    if (!r) return null;
+    const placed = placeCameraRect(r);
+    if (own || !camGlide || t >= camGlide.dur) return placed;
+    return lerpRect(camGlide.from.rect, placed, glideProgress(camGlide, t));
+  };
+
+  /** The slot at the start and at the end of the clip, for the host to hand to the neighbours (their glide starts from the end). */
+  const slotEdges = (): SlotEdges | null => {
+    if (!hasCamera || !restState) return null;
+    const a = placedCamera(0, true);
+    const b = placedCamera(duration, true);
+    if (!a || !b) return null;
+    return { start: { rect: { x: r2(a.x), y: r2(a.y), w: r2(a.w), h: r2(a.h) }, look: restState.look }, end: { rect: { x: r2(b.x), y: r2(b.y), w: r2(b.w), h: r2(b.h) }, look: restState.look } };
+  };
+  const postEdges = () => {
+    if (hasCamera) post({ type: "edges", edges: slotEdges() });
   };
 
   const handle: MotionHandle = {
@@ -291,12 +343,14 @@ export function scene<P extends Record<string, unknown>, S>(def: SceneDef<P, S>)
       handle.props = props;
       build();
       seek(lastT);
+      postEdges();
     },
     setDuration(d) {
       if (d > 0) {
         duration = d;
         handle.duration = d;
         seek(Math.min(lastT, d));
+        postEdges();
       }
     },
   };
@@ -315,6 +369,7 @@ export function scene<P extends Record<string, unknown>, S>(def: SceneDef<P, S>)
         width: W,
         height: H,
       });
+      postEdges();
     } catch (e) {
       const msg = `setup failed: ${(e as Error)?.message ?? String(e)}`;
       handle.errors.push(msg);
@@ -332,6 +387,9 @@ export function scene<P extends Record<string, unknown>, S>(def: SceneDef<P, S>)
       else if (m.type === "cameraFade") {
         camFade = toFade(m.fade);
         seek(lastT);
+      } else if (m.type === "cameraGlide") {
+        camGlide = toGlide(m.glide);
+        seek(lastT);
       }
       else if (m.type === "hash") post({ type: "hash", id: m.id, hash: fnv(root!.innerHTML) });
       else if (m.type === "focus") {
@@ -341,8 +399,12 @@ export function scene<P extends Record<string, unknown>, S>(def: SceneDef<P, S>)
       else if (m.type === "pick") post({ type: "picked", reqId: m.reqId, id: pickAt(Number(m.x) || 0, Number(m.y) || 0) });
       else if (m.type === "nudge") {
         if (nudge(String(m.id), { dx: num(m.dx), dy: num(m.dy), scale: num(m.scale), margin: num(m.margin) })) {
+          // while the slot glides in, draw it again (a full seek, so the glide does not pile on the new placement)
+          if (camGlide && lastT < camGlide.dur) seek(lastT);
+          else applyCameraGlide();
           // the slot may be what moved: the host draws the video from this box
-          post({ type: "nudged", id: m.id, layout: currentLayout(), camera: cameraEl ? cameraPlaced() : null, cameraLook: cameraEl ? cameraLook() : null, ...focusInfo() });
+          post({ type: "nudged", id: m.id, layout: currentLayout(), camera: cameraEl ? shownCamera() : null, cameraLook: cameraEl ? cameraLook() : null, ...focusInfo() });
+          postEdges();
         }
       }
     } catch (e) {

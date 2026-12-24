@@ -4,10 +4,11 @@
 import { buildClipDocument, checkReady, type CameraKey, type ClipConfig } from "./clip";
 import type { ValidationOutcome } from "./pipeline";
 import { api, clipUrl } from "./tauri";
+import type { SlotState } from "./types";
 
 export interface SdkMessage {
   source: "motion";
-  type: "ready" | "frame" | "error" | "hash" | "components" | "picked" | "nudged";
+  type: "ready" | "frame" | "error" | "hash" | "components" | "picked" | "nudged" | "edges";
   [k: string]: unknown;
 }
 
@@ -51,6 +52,36 @@ export function createClipFrame(url: string, W: number, H: number, css: string):
 export async function registerDocument(html: string, config: ClipConfig, sdk: string): Promise<string> {
   const id = await api.clipRegister(buildClipDocument(html, config, sdk));
   return clipUrl(id);
+}
+
+/**
+ * Loads a clip in a hidden sandbox just to ask where its camera slot is at its start and at its end (the user's move
+ * and size included): what the next clip's smooth transition glides from. Null when it never says (no slot, an error).
+ */
+export async function measureEdges(
+  html: string,
+  opts: { sdk: string; style: unknown; W: number; H: number; duration: number; props?: Record<string, unknown> },
+): Promise<{ start: SlotState; end: SlotState } | null> {
+  const config: ClipConfig = { width: opts.W, height: opts.H, camera: true, style: opts.style, duration: opts.duration, props: opts.props };
+  const url = await registerDocument(html, config, opts.sdk);
+  const frame = createClipFrame(url, opts.W, opts.H, "position:fixed;left:-30000px;top:0;visibility:hidden;pointer-events:none;");
+  try {
+    return await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(null), 10_000);
+      frame.on((m) => {
+        if (m.type === "error") {
+          clearTimeout(timer);
+          resolve(null);
+        } else if (m.type === "edges") {
+          clearTimeout(timer);
+          resolve((m.edges as { start: SlotState; end: SlotState } | null) ?? null);
+        }
+      });
+      document.body.appendChild(frame.iframe);
+    });
+  } finally {
+    frame.dispose();
+  }
 }
 
 interface ReadyInfo {

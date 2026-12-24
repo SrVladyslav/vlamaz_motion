@@ -88,7 +88,7 @@ A named set of brand design values applied to every **Clip** of a **Project**: g
 _Avoid_: Theme, skin
 
 **Visual**:
-A reusable kind of chart, table or diagram (histogram, scatter, neural network...) that **Clips** are composed from. Each **Visual** can be styled separately within a **Style template**.
+A reusable kind of chart, table, diagram or window (histogram, scatter, neural network, code window, terminal...) that **Clips** are composed from. Each **Visual** can be styled separately within a **Style template**. When no **Visual** fits an idea (a loss surface, a vector field), the LLM composes a **Figure** from the style's drawing kit instead, so it still looks like the style.
 _Avoid_: Component, widget, graphic
 
 **Connector**:
@@ -122,6 +122,10 @@ _Avoid_: Footage, face cam, take (the stored placement of a **Camera video** on 
 **Camera chain**:
 The **Camera videos** one **Clip** starts, shown as tabs "Clip 1", "Clip 2"… in the camera popup. The first starts with the **Clip**; each next one starts where the one before it ends, which may be in the middle of a **Clip**. Only the last decides what happens after it: the slot stays empty, or fades out. A **Clip** that has a **Camera video** of its own cuts the chain of an earlier **Clip** where it starts.
 _Avoid_: Playlist, sequence
+
+**Camera transition**:
+A smooth glide of the **Camera slot** across the cut between two **Clips**. The user adds it from the button above the "+" of that cut in the **Timeline** (only where both **Clips** show the camera). The slot starts the second **Clip** where and how the first one leaves it (position, size, corner radius, border, opacity) and settles into its own place over 0.3, 0.6 or 1 second. It is drawn by the SDK, so the preview and the export agree, and it needs no LLM. A second action, "Adapt the animation", sends a **Revision** to the second **Clip** so its content stays out of the slot's path. Without a **Camera transition** the slot jumps at the cut.
+_Avoid_: Morph, tween, camera move
 
 **Camera settings**:
 The look (corner radius, border color and width) and the size (width, height, and the proportion they make) of the **Camera slot**, one set for each video format (16:9 YouTube, 1:1 Instagram, 9:16 TikTok and Reels). They start from the **Style template** and anything the user changes in Settings (Camera tab) overwrites it, until reset to the template's value. The size is also what the LLM is told: it may make the slot smaller or bigger in a **Clip**, but every size keeps the proportion.

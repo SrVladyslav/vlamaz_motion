@@ -1,5 +1,5 @@
 import reference from "../../../motion-sdk/REFERENCE.md?raw";
-import type { Aspect, ComponentInfo, PromptMode, StyleTemplate } from "./types";
+import type { Aspect, ComponentInfo, PromptMode, SlotState, StyleTemplate } from "./types";
 import { CANVAS } from "./types";
 import type { SlotRule } from "./cameraStyle";
 
@@ -42,10 +42,14 @@ the script. Where the script leaves a detail open, choose something sensible and
   }
   return mode === "manual"
     ? `MODE: MANUAL. Build exactly the figure, data and structure the user describes. Do not substitute other
-visuals and do not invent data they did not give; where they give no numbers, use clearly plausible placeholders.`
+visuals and do not invent data they did not give; where they give no numbers, use clearly plausible placeholders.
+If no listed visual can draw what they describe, build it as a custom figure with Motion.draw (see the reference).`
     : `MODE: AUTO. The user gives what the presenter says out loud. Choose the visuals that explain it best
-(a chart, table, mind map of blocks and links, equation, neural-network diagram, token view, or a few bullet points),
-lay them out well, and time the animation to follow the order of the speech.`;
+(a chart, table, mind map of blocks and links, equation, neural-network diagram, token view, code window, terminal,
+browser, diff, stat, callout, timeline, flow, pie, or a few bullet points), lay them out well, and time the animation
+to follow the order of the speech. Code, commands, diffs and URLs ALWAYS use the code / terminal / diff / browser
+visuals. When no listed visual fits the idea (a loss surface, a vector field...), build a custom figure with
+Motion.draw, which keeps the Vlamaz style.`;
 }
 
 function durationRules(d: number | null): string {
@@ -58,6 +62,16 @@ function durationRules(d: number | null): string {
 export function slotSizeRule(slot: SlotRule): string {
   const r = Math.round(slot.ratio * 1000) / 1000;
   return `SLOT SIZE: the default is ${slot.width}x${slot.height} px and its proportion is ${slot.proportion} (w / h = ${r}). Every \`camera\` keyframe MUST keep exactly that proportion (w = h * ${r}): you may make the slot smaller or bigger for the layout (anywhere from ${slot.minWidth} to ${slot.maxWidth} px wide, for example ${slot.minWidth}x${Math.round(slot.minWidth / slot.ratio)} while a chart needs room, or ${slot.maxWidth}x${Math.round(slot.maxWidth / slot.ratio)} for a full-attention moment), and it may move, but it never changes shape.`;
+}
+
+/**
+ * The revision request behind "adapt the animation" on a smooth transition: the clip's content makes room for the
+ * slot while it glides in (the glide itself is drawn by the SDK; this only moves the content out of its way).
+ */
+export function glideRevisionRequest(from: SlotState, dur: number): string {
+  const r = from.rect;
+  const px = (n: number) => Math.round(n);
+  return `The camera slot now glides into this clip from the previous clip: it starts at x=${px(r.x)}, y=${px(r.y)}, ${px(r.w)}x${px(r.h)} px (corner radius ${px(from.look.radius)}, border ${px(from.look.borderWidth)} px) and reaches this clip's first \`camera\` keyframe over the first ${dur} s, moving in a straight line (the SDK draws that; do not animate the slot yourself). Re-lay out the animation around it: keep every visual out of the area the slot sweeps on the way, and reveal visuals only once the slot has settled (or place them where the slot never goes). Make the first \`camera\` keyframe the slot's resting place for the opening. Every \`camera\` keyframe must keep the slot's proportion. Change nothing else.`;
 }
 
 function cameraRules(on: boolean, slot?: SlotRule): string {
@@ -175,7 +189,7 @@ export function retryUserPrompt(previousHtml: string, problems: string[]): strin
 
 export const PLAN_SYSTEM = `You split a presenter's script into short animated explainer clips.
 Reply with exactly ONE fenced \`\`\`json block and nothing else, shaped like:
-{"clips":[{"title":"short name","speech":"verbatim excerpt of the script for this clip","idea":"what the visual will show and which visual types fit (chart, table, mind map, equation, neural network, tokens, bullet list...)","durationSec":8}]}
+{"clips":[{"title":"short name","speech":"verbatim excerpt of the script for this clip","idea":"what the visual will show and which visual types fit (chart, table, mind map, equation, neural network, tokens, bullet list, code window, terminal, browser, diff, stat, timeline, flow, pie, or a custom figure when none fits...)","durationSec":8}]}
 
 Rules:
 - One idea per clip. Prefer 5 to 25 seconds each (about 150 spoken words per minute).
@@ -196,8 +210,12 @@ Reply with exactly ONE fenced \`\`\`json block and nothing else, shaped like:
 Rules:
 - Usually ONE clip. Use several clips only when the request clearly has separate parts (each 6 to 20 seconds).
 - "script" is ordered. "at" is when the step starts, as progress 0..1 of the clip. Leave the last ~10% still.
-- "visual" is one of: title, text, bullets, table, bar, line, scatter, matrix, neural, tokens, block, link, math.
+- "visual" is one of: title, text, bullets, table, bar, line, scatter, matrix, neural, tokens, block, link, math,
+  code, diff, terminal, browser, stat, callout, timeline, flow, pie, custom.
   A diagram (mind map, architecture) = several "block" steps followed by "link" steps naming the blocks they join.
+  Use "code" / "terminal" / "diff" / "browser" whenever the content is code, a command, a change or a web page.
+  Use "custom" ONLY when no other visual can draw it (a loss surface with its Hessian, a vector field, a unit circle...):
+  put in "content" exactly what the figure shows (axes, functions, points, labels) so it can be built from the style's drawing kit.
 - "content" is concrete: the real words, numbers, labels, equation (LaTeX for math), block names. No placeholders like "...".
 - Be technically correct. Prefer 4 to 8 steps per clip. One idea per clip.
 - Keep titles under 6 words.`;
@@ -212,7 +230,12 @@ interface RawStep {
   note?: unknown;
 }
 
-const VISUALS = new Set(["title", "text", "bullets", "table", "bar", "line", "scatter", "matrix", "neural", "tokens", "block", "link", "math"]);
+export const VISUALS = new Set([
+  "title", "text", "bullets", "table", "bar", "line", "scatter", "matrix", "neural", "tokens", "block", "link", "math",
+  "code", "diff", "terminal", "browser", "stat", "callout", "timeline", "flow", "pie",
+  // not an SDK visual: a figure the clip composes itself from Motion.draw
+  "custom",
+]);
 
 /** Readable animation script. This text is what the clip generator receives (and what the user edits). */
 export function renderScript(steps: { at: number; visual: string; content: string; note: string }[]): string {

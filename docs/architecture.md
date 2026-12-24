@@ -71,7 +71,7 @@ Rules:
 In-house code, no chart libraries. It provides:
 - the timeline engine, easing and the "draw this path" effect;
 - Style template values as CSS variables, and a scaling unit so layouts hold across aspects;
-- **Visuals**: title/text, bullet list (animated by item), table, bar chart/histogram, line chart, scatter, matrix/heatmap, neural-network diagram, token/attention sequence, and **Blocks** with **Links** for mind maps;
+- **Visuals**: title/text, bullet list (animated by item), table, bar chart/histogram, line chart, scatter, matrix/heatmap, neural-network diagram, token/attention sequence, **Blocks** with **Links** for mind maps, the window family (code with syntax highlighting, diff, terminal, browser) drawn in one shared macOS-style window, and widgets (stat, callout, timeline, flow, pie). Figures with no visual are composed by the LLM with the `Motion.draw` kit, which reads the style template; see [visuals.md](visuals.md);
 - equation typesetting through vendored **KaTeX** (the one third-party library, bundled offline);
 - bundled fonts (Rubik, Poppins and a mono) because clips have no network.
 
@@ -252,7 +252,9 @@ Preview runs in the system webview ([ADR 0003](adr/0003-preview-in-the-system-we
 3. **Animation with camera** (available only when a **Camera video** is placed on a clip): for each clip the UI sends the video it shows, already cut to that clip (`src_start`, `length`) with its **Crop**. The video is decoded from `src_start`, each frame is drawn inside the slot (`.mo-camera`, which the SDK has placed and styled: corner radius, border, the user's move and size), and past the end of the last video the slot stays an empty frame, like in the preview (a clip's fade-out, if any, is done by the SDK). A clip may show several videos one after the other: the UI sends them as a list with their start inside the clip and the backend switches decoders at that frame. The sound is mixed separately: the UI sends one stretch per run, ffmpeg places each with `adelay` and sums them with `amix` (`normalize=0`, the stretches never overlap), and a video without a sound track is skipped. Clips with the camera switch off show no video, and the sound continues.
 4. **Animation only**: the same pipeline without the camera layer. The output is opaque.
 
-"Export" renders the whole timeline into `renders/`. "Export this clip" renders one clip. Transitions are plain cuts.
+"Export" renders the whole timeline into `renders/`. "Export this clip" renders one clip. Transitions between clips are plain cuts, except for the **Camera transition** of the slot (below).
+
+**Camera transition.** `clip.cameraGlide` (seconds) on the second clip of a cut asks for the slot to glide in from where the first clip leaves it. Each loaded clip tells the host where its slot is at its start and end (the SDK's `edges` message: the placed box with the user's move and size, and the resolved look). The host stores that as `clip.cameraEdges`, stamped with the version id it was measured on, so a new version of the clip makes it stale and it is ignored (the preview loads the previous clip to measure it again; the export measures it with a hidden clip before it starts, `measureEdges` in `lib/sandbox.ts`). `cameraGlides` (`lib/camera.ts`) turns that into `{ from, dur }` per clip, sent to the SDK like `cameraFade` (the `cameraGlide` config field and message). In the SDK (`glide.ts`, `runtime.ts`) the slot element is drawn between `from` and its own place with the same easing as the keyframes for the first `dur` seconds, so the video drawn over it (preview) or into it (export, `CAM_HELPER`) follows without a separate path, and `cameraAt(t)` stays a pure function of time. Exporting one clip alone starts with a plain cut. "Adapt the animation" is an ordinary **Revision** whose request comes from `glideRevisionRequest` (`lib/prompts.ts`).
 
 ## 13. Security
 

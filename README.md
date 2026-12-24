@@ -104,7 +104,7 @@ Motion.scene({
 });
 ```
 
-The SDK exposes `seek(t)`, so no wall clocks, free-running timers or CSS animations are allowed. Visuals include titles, bullet lists, tables, bar, line and scatter charts, matrices, neural-network diagrams, token sequences, equations (KaTeX) and linked blocks for mind maps.
+The SDK exposes `seek(t)`, so no wall clocks, free-running timers or CSS animations are allowed. Visuals include titles, bullet lists, tables, bar, line and scatter charts, matrices, neural-network diagrams, token sequences, equations (KaTeX), linked blocks for mind maps, macOS-style code, diff, terminal and browser windows, stat cards, callouts, timelines, flows and pie charts. Anything the SDK has no visual for is drawn by the LLM with the themed `Motion.draw` kit, so it still follows the style template (see [docs/visuals.md](docs/visuals.md)).
 
 **Generation pipeline.**
 

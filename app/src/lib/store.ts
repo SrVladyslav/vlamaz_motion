@@ -29,6 +29,7 @@ import {
   type ModelInfo,
   type Project,
   type PromptMode,
+  type SlotState,
   type StyleOverride,
   type StyleTemplate,
 } from "./types";
@@ -142,7 +143,7 @@ interface State {
   libraryDrag: { itemId: string; x: number; y: number } | null;
   setLibraryDrag(d: State["libraryDrag"]): void;
   /** The "camera video" popup of one clip. `itemId` = a video already picked (dropped), which skips the first step. */
-  cameraDialog: { clipId: string; itemId?: string; /** Open on a new, empty "+" tab after the clip's videos. */ addNew?: boolean } | null;
+  cameraDialog: { clipId: string; itemId?: string; /** Open on a new, empty "+" tab after the clip's videos. */ addNew?: boolean; /** Start a video of the clip's own (cutting the one that runs into it) instead of editing the chain that runs into it. */ takeOver?: boolean } | null;
   openCameraDialog(d: State["cameraDialog"]): void;
   /** A library video was dropped on a clip's camera line: opens the framing popup (asking first if the clip already shows a video). */
   requestCameraVideo(clipId: string, itemId: string): void;
@@ -150,6 +151,10 @@ interface State {
   setCameraChain(clipId: string, takes: CameraTake[], opts?: { clearTakesOf?: string[] }): void;
   /** The camera slot fades out (or not) when the videos that `clipId` started have ended. */
   setCameraFade(clipId: string, on: boolean): void;
+  /** Smooth transition into `clipId` from the previous clip, taking `seconds` (undefined = a plain cut again). */
+  setCameraGlide(clipId: string, seconds: number | undefined): void;
+  /** Where the slot is at the start and end of the clip's current version, as the loaded clip reported it (no undo step; nothing happens when it is the same). */
+  setCameraEdges(clipId: string, edges: { start: SlotState; end: SlotState } | null): void;
   /** Cuts or stretches the clip the videos of `clipId` end in so that clip ends together with them. */
   syncClipToCamera(clipId: string): void;
 
@@ -819,6 +824,18 @@ export const useStore = create<State>((set, get) => {
     setCameraFade(clipId, on) {
       get().commit();
       patchClipLocal(clipId, { cameraFade: on ? true : undefined });
+    },
+    setCameraGlide(clipId, seconds) {
+      get().commit();
+      patchClipLocal(clipId, { cameraGlide: seconds && seconds > 0 ? seconds : undefined });
+    },
+    setCameraEdges(clipId, edges) {
+      const clip = get().project?.clips.find((c) => c.id === clipId);
+      const versionId = clip?.versions[clip.current]?.id;
+      if (!clip || !versionId) return;
+      const next = edges ? { versionId, start: edges.start, end: edges.end } : undefined;
+      if (JSON.stringify(next) === JSON.stringify(clip.cameraEdges)) return;
+      patchClipLocal(clipId, { cameraEdges: next });
     },
     syncClipToCamera(clipId) {
       const p = get().project;

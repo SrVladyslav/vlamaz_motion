@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FADE_SECONDS, cameraFades, cameraRuns, cameraVoids, chainOf, clampCenter, clipCameraParts, clipCameras, cropBox, exportCamera, newTake, runAt, takeLength, takesInTheWay, withoutItem } from "../src/lib/camera";
+import { FADE_SECONDS, cameraEditTarget, cameraFades, cameraRuns, cameraVoids, chainOf, clampCenter, clipCameraParts, clipCameras, cropBox, exportCamera, newTake, runAt, takeLength, takesInTheWay, withoutItem } from "../src/lib/camera";
 import { hydrateProject } from "../src/lib/persist";
 import type { CameraTake, Clip, LibraryItem } from "../src/lib/types";
 
@@ -205,6 +205,29 @@ describe("a chain of videos", () => {
     // b alone (5 s) ends before c2 starts at 8; b + a (5 + 20 s) runs into it
     expect(takesInTheWay(clips, lib, 0, [take("b")])).toEqual([]);
     expect(takesInTheWay(clips, lib, 0, [take("b"), take("a")]).map((c) => c.id)).toEqual(["c2"]);
+  });
+});
+
+describe("what the camera popup of a clip edits", () => {
+  // a runs 0-10 s, b follows 10-15 s: c1 0-8, c2 8-14 (a until 10, then b), c3 14-24 (b until 15), c4 24-30
+  const clips = () => [clip("c1", 8, take("a", { outSec: 10 }), { cameraThen: [take("b")] }), clip("c2", 6), clip("c3", 10), clip("c4", 6)];
+  it("a clip that shows videos of an earlier clip edits that clip's chain, opening on the first one it shows", () => {
+    const t = cameraEditTarget(clips(), lib, 1);
+    expect(t).toMatchObject({ ownerIndex: 0, inherited: true, firstPart: 0 });
+    // the first video started before the clip, the second starts inside it
+    expect([...t.earlierParts]).toEqual([0]);
+  });
+  it("later clips open on the video still playing in them", () => {
+    const t = cameraEditTarget(clips(), lib, 2);
+    expect(t).toMatchObject({ ownerIndex: 0, inherited: true, firstPart: 1 });
+    expect([...t.earlierParts].sort()).toEqual([0, 1]);
+  });
+  it("the owner edits itself, and so does a clip where no video plays", () => {
+    expect(cameraEditTarget(clips(), lib, 0)).toMatchObject({ ownerIndex: 0, inherited: false, firstPart: 0 });
+    expect(cameraEditTarget(clips(), lib, 3)).toMatchObject({ ownerIndex: 3, inherited: false });
+  });
+  it("starting a video of its own leaves the inherited chain alone", () => {
+    expect(cameraEditTarget(clips(), lib, 1, true)).toMatchObject({ ownerIndex: 1, inherited: false });
   });
 });
 

@@ -4,11 +4,11 @@ import { useT } from "@/i18n";
 import type { ClipConfig } from "@/lib/clip";
 import { createClipFrame, registerDocument, type ClipFrameHandle } from "@/lib/sandbox";
 import { SDK_JS, useStore } from "@/lib/store";
-import { cameraFades, cameraRuns, cropBox, runAt, type CameraFade } from "@/lib/camera";
+import { cameraFades, cameraGlides, cameraRuns, cropBox, glideSignature, runAt, slotEnd, type CameraFade, type CameraGlide } from "@/lib/camera";
 import { cameraSignature, FORMAT_OF_ASPECT, resolveCamera, withCameraSettings } from "@/lib/cameraStyle";
 import { useFileUrl } from "@/lib/useFileUrl";
 import { formatTime, locate, totalDuration } from "@/lib/timeline";
-import { CANVAS, type Clip, type ComponentInfo, type LayoutOffsets } from "@/lib/types";
+import { CANVAS, type Clip, type ComponentInfo, type LayoutOffsets, type SlotState } from "@/lib/types";
 import { CANVAS_LABEL } from "@/components/LeftPanel";
 import { SelectionMenu } from "@/components/SelectionMenu";
 import { topLevel } from "@/lib/groups";
@@ -85,6 +85,11 @@ export function Player() {
   const fadeOf = useRef(new Map<string, CameraFade | null>());
   fadeOf.current = new Map(clips.map((c, i) => [c.id, fades[i]]));
   const fadeSig = fades.map((f) => (f ? [f.from, f.dur, f.inAt, f.inDur].map((v) => (v === undefined ? "" : v.toFixed(3))).join("/") : "-")).join(",");
+  // smooth transitions: where each clip's slot starts (the previous clip's end state), and how long it takes to settle
+  const glides = cameraGlides(clips, project.cameraEnabled);
+  const glideOf = useRef(new Map<string, CameraGlide | null>());
+  glideOf.current = new Map(clips.map((c, i) => [c.id, glides[i]]));
+  const glideSig = glides.map(glideSignature).join(",");
   const videoSrc = useFileUrl(project.id, run?.item.file);
   const wantedTime = run ? run.take.inSec + (playhead - run.tlStart) : 0;
   const latest = useRef({ playhead, loc, clips, wantedTime, run: !!run, playing });
@@ -110,6 +115,9 @@ export function Player() {
       const c = clips[i];
       if (c && c.current >= 0 && c.versions[c.current]) wanted.add(c.id);
     });
+    // a clip with a smooth transition needs to know where the one before it ends: load that one too when it was never measured
+    const before = clips[idx - 1];
+    if (clips[idx]?.cameraGlide && before && before.current >= 0 && before.versions[before.current] && !slotEnd(before)) wanted.add(before.id);
     for (const [id, entry] of frames.current) {
       const c = clips.find((x) => x.id === id);
       if (!wanted.has(id) || !c || entry.key !== wantedKey(c)) {
@@ -147,6 +155,7 @@ export function Player() {
               if (cc.props) handle.post({ type: "props", props: cc.props });
               handle.post({ type: "duration", duration: cc.durationSec });
               handle.post({ type: "cameraFade", fade: fadeOf.current.get(id) ?? null });
+              handle.post({ type: "cameraGlide", glide: glideOf.current.get(id) ?? null });
             }
             const st = useStore.getState();
             handle.post({ type: "focus", ids: st.selectedClipId === id ? st.selectedComponentIds : [] });
@@ -158,6 +167,9 @@ export function Player() {
               setCamLook((m.cameraLook as CamLook | null) ?? null);
             }
             if (useStore.getState().selectedClipId === id) setFocusRects((m.focuses as CamRect[] | undefined) ?? []);
+          } else if (m.type === "edges") {
+            // where this clip's slot starts and ends: the next clip's smooth transition glides from the end
+            useStore.getState().setCameraEdges(id, (m.edges as { start: SlotState; end: SlotState } | null) ?? null);
           } else if (m.type === "components") {
             useStore.getState().setComponents(id, (m.list as ComponentInfo[]) ?? []);
           } else if (m.type === "nudged") {
@@ -190,6 +202,11 @@ export function Player() {
   useEffect(() => {
     for (const [id, e] of frames.current) if (e.ready) e.handle?.post({ type: "cameraFade", fade: fadeOf.current.get(id) ?? null });
   }, [fadeSig]);
+
+  // ---- the smooth transitions follow the clips (the previous clip may be moved, redone or measured later)
+  useEffect(() => {
+    for (const [id, e] of frames.current) if (e.ready) e.handle?.post({ type: "cameraGlide", glide: glideOf.current.get(id) ?? null });
+  }, [glideSig]);
 
   // ---- let other panels (size / margin controls) talk to the clip being shown
   useEffect(() => {
