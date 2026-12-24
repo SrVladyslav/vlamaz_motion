@@ -124,6 +124,36 @@ describe("scene runtime", () => {
       await tick();
     };
 
+    it("fades out from the time the host gives (config or message) and is whole before it", async () => {
+      const m = await run({ cameraFade: { from: 1, dur: 2 } });
+      m.seek(0.5);
+      expect(Number(getComputedStyle(camEl()).opacity)).toBe(1);
+      m.seek(2);
+      expect(Number(getComputedStyle(camEl()).opacity)).toBeCloseTo(0.5);
+      m.seek(3.5);
+      expect(Number(getComputedStyle(camEl()).opacity)).toBe(0);
+      // the host can change or clear it while the clip is open
+      window.postMessage({ target: "motion", type: "cameraFade", fade: null }, "*");
+      await tick();
+      expect(Number(getComputedStyle(camEl()).opacity)).toBe(1);
+      window.postMessage({ target: "motion", type: "cameraFade", fade: { from: 0, dur: 4 } }, "*");
+      await tick();
+      expect(Number(getComputedStyle(camEl()).opacity)).toBeCloseTo(0.1, 0);
+    });
+
+    it("fades in from `inAt` and multiplies with the fade-out", async () => {
+      const m = await run({ cameraFade: { inAt: 0, inDur: 1, from: 3, dur: 1 } });
+      const op = () => Number(getComputedStyle(camEl()).opacity);
+      m.seek(0);
+      expect(op()).toBe(0);
+      m.seek(0.5);
+      expect(op()).toBeCloseTo(0.5);
+      m.seek(2);
+      expect(op()).toBe(1);
+      m.seek(3.5);
+      expect(op()).toBeCloseTo(0.5);
+    });
+
     it("is the first component, with the look fields and no layer", async () => {
       const m = await run();
       const cam = m.components()[0];

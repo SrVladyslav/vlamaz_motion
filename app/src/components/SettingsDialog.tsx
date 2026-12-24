@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AudioSettings } from "@/components/AudioSettings";
+import { CameraSettings } from "@/components/CameraSettings";
 import { Block } from "@/components/ui/block";
 import { Badge, Input, Label } from "@/components/ui/form";
 import { LanguagePicker } from "@/components/LanguagePicker";
@@ -214,7 +215,7 @@ function ExportFolderRow() {
   );
 }
 
-type SettingsTab = "general" | "connectors" | "audio";
+type SettingsTab = "general" | "connectors" | "audio" | "camera";
 
 export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const t = useT();
@@ -233,6 +234,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
     { id: "general", label: t("settings.tabGeneral") },
     { id: "connectors", label: t("settings.tabConnectors") },
     { id: "audio", label: t("settings.tabAudio") },
+    { id: "camera", label: t("settings.tabCamera") },
   ];
 
   return (
@@ -332,6 +334,8 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             </>
           ) : tab === "audio" ? (
             <AudioSettings />
+          ) : tab === "camera" ? (
+            <CameraSettings />
           ) : (
           <Block
             title={t("settings.connectors")}

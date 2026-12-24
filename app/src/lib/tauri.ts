@@ -102,8 +102,8 @@ export interface ExportClipArg {
   duration: number;
   start: number;
   camera_on: boolean;
-  /** The camera video of this clip, cut to it. */
-  camera: ExportCameraArg | null;
+  /** The camera videos of this clip, cut to it, in order (empty = none). */
+  camera: ExportCameraArg[];
 }
 
 export interface ExportProgress {

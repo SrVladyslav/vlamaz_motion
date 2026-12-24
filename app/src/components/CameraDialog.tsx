@@ -1,8 +1,8 @@
-import { Check, Film, Pause, Play, Trash2, Upload } from "lucide-react";
+import { Check, Film, Pause, Play, Plus, Trash2, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { cameraRuns, clampCenter, clipCameras, cropBox, MAX_ZOOM, newTake, takeLength, takesInTheWay } from "@/lib/camera";
+import { cameraRuns, chainLength, chainOf, clampCenter, clipCameras, cropBox, MAX_ZOOM, newTake, takeLength, takesInTheWay } from "@/lib/camera";
 import { useT } from "@/i18n";
 import { formatLength } from "@/lib/media";
 import { formatTime } from "@/lib/timeline";
@@ -45,7 +45,7 @@ function PickCard({ item, selected, onPick, onOpen }: { item: LibraryItem; selec
 }
 
 /** Step 2: the video in the shape of the camera slot (drag to move, slider to zoom) and the line that trims its length. */
-function Framing({ item, take, onChange, slotAspect, clipSeconds }: { item: LibraryItem; take: CameraTake; onChange: (t: CameraTake) => void; slotAspect: number; clipSeconds: number }) {
+function Framing({ item, take, onChange, slotAspect, clipSeconds, partial }: { item: LibraryItem; take: CameraTake; onChange: (t: CameraTake) => void; slotAspect: number; clipSeconds: number; /** An earlier video of the chain already fills the start of the clip: `clipSeconds` is what is left of it. */ partial: boolean }) {
   const t = useT();
   const project = useStore((s) => s.project)!;
   const url = useFileUrl(project.id, item.file);
@@ -159,7 +159,17 @@ function Framing({ item, take, onChange, slotAspect, clipSeconds }: { item: Libr
 
   const len = Math.max(0, out - take.inSec);
   const pct = (s: number) => `${(s / total) * 100}%`;
-  const verdict = duration <= 0 ? t("cam.unmeasured") : len > clipSeconds + 0.05 ? t("cam.longer", { clip: formatTime(clipSeconds) }) : len < clipSeconds - 0.05 ? t("cam.shorter", { clip: formatTime(clipSeconds) }) : t("cam.fits", { clip: formatTime(clipSeconds) });
+  const left = { clip: formatTime(clipSeconds) };
+  const verdict =
+    duration <= 0
+      ? t("cam.unmeasured")
+      : clipSeconds <= 0.05
+        ? t("cam.laterClip")
+        : len > clipSeconds + 0.05
+          ? t(partial ? "cam.longerLeft" : "cam.longer", left)
+          : len < clipSeconds - 0.05
+            ? t(partial ? "cam.shorterLeft" : "cam.shorter", left)
+            : t(partial ? "cam.fitsLeft" : "cam.fits", left);
 
   return (
     <div className="flex flex-col gap-3.5">
@@ -251,11 +261,19 @@ function Framing({ item, take, onChange, slotAspect, clipSeconds }: { item: Libr
 
 type Confirm = "replace" | "overwrite" | null;
 
-function Body({ clipId, dropped, onClose }: { clipId: string; dropped?: string; onClose: () => void }) {
+/** One tab of the popup: a video of the chain the clip starts (null = still to be chosen). */
+interface Draft {
+  take: CameraTake | null;
+  step: 1 | 2;
+  /** Added with the "+" button in this session (so Cancel can drop it again). */
+  fresh?: boolean;
+}
+
+function Body({ clipId, dropped, addNew, onClose }: { clipId: string; dropped?: string; addNew?: boolean; onClose: () => void }) {
   const t = useT();
   const project = useStore((s) => s.project)!;
   const components = useStore((s) => s.componentsByClip[clipId]);
-  const { setCameraTake, addLibraryItem } = useStore.getState();
+  const { setCameraChain, addLibraryItem } = useStore.getState();
   const clips = project.clips;
   const index = clips.findIndex((c) => c.id === clipId);
   const clip = clips[index];
@@ -263,29 +281,37 @@ function Body({ clipId, dropped, onClose }: { clipId: string; dropped?: string; 
   const runs = cameraRuns(clips, project.library);
   const shown = clipCameras(clips, runs)[index];
   const hasVideo = !!shown;
-  const own = clip?.cameraTake && project.library.find((i) => i.id === clip.cameraTake!.itemId) ? clip.cameraTake : null;
+  const ownChain = clip ? chainOf(clip, project.library) : [];
+  const own = ownChain.length > 0;
 
-  const [itemId, setItemId] = useState<string | null>(dropped ?? own?.itemId ?? null);
-  const [take, setTake] = useState<CameraTake | null>(() => {
+  // The videos this clip starts, one tab each ("Clip 1", "Clip 2"...): the next one starts where the one before it ends.
+  const [drafts, setDrafts] = useState<Draft[]>(() => {
     if (dropped) {
       const it = project.library.find((i) => i.id === dropped);
-      return it ? newTake(it) : null;
+      return [{ take: it ? newTake(it) : null, step: it ? 2 : 1 }];
     }
-    return own;
+    const saved: Draft[] = ownChain.map((take) => ({ take, step: 2 }));
+    if (saved.length === 0) return [{ take: null, step: 1 }];
+    return addNew ? [...saved, { take: null, step: 1, fresh: true }] : saved;
   });
-  const [step, setStep] = useState<1 | 2>(take ? 2 : 1);
+  const [active, setActive] = useState(() => (addNew && !dropped && own ? ownChain.length : 0));
   // A drop on a clip that already shows a video asks first.
   const [confirm, setConfirm] = useState<Confirm>(dropped && hasVideo ? "replace" : null);
-  const item = project.library.find((i) => i.id === itemId);
 
   if (!clip) return null;
 
+  const cur = drafts[Math.min(active, drafts.length - 1)];
+  const at = drafts.indexOf(cur);
+  const setDraft = (patch: Partial<Draft>) => setDrafts((all) => all.map((d, i) => (i === at ? { ...d, ...patch } : d)));
+  const item = project.library.find((i) => i.id === cur.take?.itemId);
+  const takes = drafts.map((d) => d.take).filter((x): x is CameraTake => !!x);
+  // what the earlier videos of the chain already fill of this clip
+  const before = chainLength(drafts.slice(0, at).map((d) => d.take).filter((x): x is CameraTake => !!x), project.library);
+  const resolved = useStore.getState().currentStyle()?.camera;
   const camRect = components?.find((c) => c.type === "camera")?.rect;
-  const slotAspect = camRect && camRect.w > 0 && camRect.h > 0 ? camRect.w / camRect.h : 4 / 3;
-  const pick = (it: LibraryItem) => {
-    setItemId(it.id);
-    setTake(it.id === take?.itemId ? take : newTake(it));
-  };
+  const slotAspect = camRect && camRect.w > 0 && camRect.h > 0 ? camRect.w / camRect.h : resolved?.width && resolved?.height ? resolved.width / resolved.height : 4 / 3;
+
+  const pick = (it: LibraryItem) => setDraft({ take: it.id === cur.take?.itemId ? cur.take : newTake(it) });
   const upload = async () => {
     const files = await pickLibraryFiles("camera");
     let first: LibraryItem | null = null;
@@ -296,14 +322,35 @@ function Body({ clipId, dropped, onClose }: { clipId: string; dropped?: string; 
     if (first) pick(first);
   };
   const apply = (clear: string[]) => {
-    if (!take) return;
-    setCameraTake(clipId, take, { clearTakesOf: clear });
+    if (takes.length === 0) return;
+    setCameraChain(clipId, takes, { clearTakesOf: clear });
     onClose();
   };
   const accept = () => {
-    if (!take) return;
-    if (takesInTheWay(clips, project.library, index, take).length > 0) setConfirm("overwrite");
+    if (takes.length === 0) return;
+    if (takesInTheWay(clips, project.library, index, takes).length > 0) setConfirm("overwrite");
     else apply([]);
+  };
+  const addTab = () => {
+    setDrafts((all) => [...all, { take: null, step: 1, fresh: true }]);
+    setActive(drafts.length);
+  };
+  const removeTab = () => {
+    const left = drafts.filter((_, i) => i !== at);
+    if (left.every((d) => !d.take)) {
+      if (own) setCameraChain(clipId, []);
+      onClose();
+      return;
+    }
+    setDrafts(left);
+    setActive(Math.max(0, at - 1));
+  };
+  const cancelStep1 = () => {
+    // a tab that was just added is dropped again; otherwise the popup closes
+    if (cur.fresh && drafts.length > 1) {
+      setDrafts(drafts.filter((_, i) => i !== at));
+      setActive(Math.max(0, at - 1));
+    } else onClose();
   };
 
   // ---- the questions
@@ -323,8 +370,8 @@ function Body({ clipId, dropped, onClose }: { clipId: string; dropped?: string; 
       </>
     );
   }
-  if (confirm === "overwrite" && take) {
-    const inWay = takesInTheWay(clips, project.library, index, take);
+  if (confirm === "overwrite" && takes.length > 0) {
+    const inWay = takesInTheWay(clips, project.library, index, takes);
     return (
       <>
         <DialogHeader>
@@ -344,20 +391,51 @@ function Body({ clipId, dropped, onClose }: { clipId: string; dropped?: string; 
     );
   }
 
+  const canAdd = drafts.every((d) => !!d.take);
+  const unusable = takes.some((tk) => {
+    const it = project.library.find((i) => i.id === tk.itemId);
+    return !it || takeLength(tk, it) <= 0;
+  });
+
   return (
     <>
       <DialogHeader>
         <DialogTitle>{t("cam.title")}</DialogTitle>
         <DialogDescription>{t("cam.for", { clip: clip.name })}</DialogDescription>
-        <div className="pt-1">
-          <Steps step={step} />
+        <div className="flex items-center gap-1 pt-2" role="tablist" aria-label={t("cam.tabsLabel")}>
+          {drafts.map((_, i) => (
+            <button
+              key={i}
+              role="tab"
+              aria-selected={i === at}
+              onClick={() => setActive(i)}
+              className={cn("flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors", i === at ? "border-primary bg-primary/15 text-foreground" : "border-input text-subtle hover:border-white/30 hover:text-foreground")}
+            >
+              <Film className="size-3" />
+              {t("cam.clipTab", { n: i + 1 })}
+            </button>
+          ))}
+          {canAdd && (
+            <button
+              onClick={addTab}
+              title={t("cam.addClip")}
+              aria-label={t("cam.addClip")}
+              className="flex size-7 items-center justify-center rounded-lg border border-dashed border-input text-subtle transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground"
+            >
+              <Plus className="size-3.5" />
+            </button>
+          )}
+        </div>
+        <div className="pt-1.5">
+          <Steps step={cur.step} />
         </div>
       </DialogHeader>
       <DialogBody className="flex flex-col gap-3">
-        {step === 1 ? (
+        {cur.step === 1 ? (
           <>
             <p className="text-xs text-muted-foreground">{t("cam.pick")}</p>
-            {hasVideo && !own && <p className="rounded-lg bg-white/5 px-2.5 py-1.5 text-[11px] leading-snug text-muted-foreground">{t("cam.continues", { clip: clips[shown!.run.ownerIndex].name })}</p>}
+            {at === 0 && hasVideo && !own && <p className="rounded-lg bg-white/5 px-2.5 py-1.5 text-[11px] leading-snug text-muted-foreground">{t("cam.continues", { clip: clips[shown!.run.ownerIndex].name })}</p>}
+            {at > 0 && <p className="rounded-lg bg-white/5 px-2.5 py-1.5 text-[11px] leading-snug text-muted-foreground">{t("cam.followsPrev")}</p>}
             {cameras.length === 0 ? (
               <div className="flex flex-col items-center gap-2 rounded-xl border-2 border-dashed border-input p-6 text-xs text-subtle">
                 <Film className="size-6" />
@@ -369,11 +447,11 @@ function Body({ clipId, dropped, onClose }: { clipId: string; dropped?: string; 
                   <PickCard
                     key={c.id}
                     item={c}
-                    selected={c.id === itemId}
+                    selected={c.id === cur.take?.itemId}
                     onPick={() => pick(c)}
                     onOpen={() => {
                       pick(c);
-                      setStep(2);
+                      setDraft({ step: 2 });
                     }}
                   />
                 ))}
@@ -383,38 +461,31 @@ function Body({ clipId, dropped, onClose }: { clipId: string; dropped?: string; 
               <Upload /> {t("cam.uploadNew")}
             </Button>
           </>
-        ) : item && take ? (
-          <Framing key={item.id} item={item} take={take} onChange={setTake} slotAspect={slotAspect} clipSeconds={clip.durationSec} />
+        ) : item && cur.take ? (
+          <Framing key={`${at}:${item.id}`} item={item} take={cur.take} onChange={(tk) => setDraft({ take: tk })} slotAspect={slotAspect} clipSeconds={Math.max(0, clip.durationSec - before)} partial={before > 0.05} />
         ) : null}
       </DialogBody>
       <DialogFooter>
-        {own && (
-          <Button
-            variant="destructive"
-            className="mr-auto"
-            onClick={() => {
-              setCameraTake(clipId, null);
-              onClose();
-            }}
-          >
+        {cur.take && (
+          <Button variant="destructive" className="mr-auto" onClick={removeTab}>
             <Trash2 /> {t("cam.remove")}
           </Button>
         )}
-        {step === 1 ? (
+        {cur.step === 1 ? (
           <>
-            <Button variant="ghost" onClick={onClose}>
+            <Button variant="ghost" onClick={cancelStep1}>
               {t("common.cancel")}
             </Button>
-            <Button disabled={!item} onClick={() => setStep(2)}>
+            <Button disabled={!item} onClick={() => setDraft({ step: 2 })}>
               {t("cam.next")}
             </Button>
           </>
         ) : (
           <>
-            <Button variant="ghost" onClick={() => setStep(1)}>
+            <Button variant="ghost" onClick={() => setDraft({ step: 1 })}>
               {dropped && !own ? t("cam.change") : t("cam.back")}
             </Button>
-            <Button onClick={accept} disabled={!take || !item || takeLength(take, item) <= 0}>
+            <Button onClick={accept} disabled={takes.length === 0 || unusable}>
               <Check /> {t("cam.accept")}
             </Button>
           </>
@@ -430,7 +501,7 @@ export function CameraDialog() {
   const close = () => useStore.getState().openCameraDialog(null);
   return (
     <Dialog open={!!dialog} onOpenChange={(o) => !o && close()}>
-      <DialogContent wide>{dialog && <Body key={`${dialog.clipId}:${dialog.itemId ?? ""}`} clipId={dialog.clipId} dropped={dialog.itemId} onClose={close} />}</DialogContent>
+      <DialogContent wide>{dialog && <Body key={`${dialog.clipId}:${dialog.itemId ?? ""}:${dialog.addNew ? "new" : ""}`} clipId={dialog.clipId} dropped={dialog.itemId} addNew={dialog.addNew} onClose={close} />}</DialogContent>
     </Dialog>
   );
 }

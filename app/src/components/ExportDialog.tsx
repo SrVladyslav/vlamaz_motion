@@ -69,7 +69,8 @@ export function ExportDialog() {
     const clips = scope === "selected" && selected ? [selected] : project.clips;
     if (clips.length === 0) return setError(t("export.errNoClips"));
     if (clips.some((c) => c.current < 0)) return setError(t("export.errNotGenerated"));
-    const style = styles.find((s) => s.id === project.styleId) ?? styles[0];
+    // the style template with the camera settings of this format applied (Settings > Camera)
+    const style = styles.length ? useStore.getState().currentStyle() : undefined;
     if (!style) return setError(t("export.errNoStyle"));
     setBusy(true);
     cancelled.current = false;
@@ -88,9 +89,10 @@ export function ExportDialog() {
           props: c.props ?? undefined,
           style,
           camera: project.cameraEnabled && c.cameraOn,
+          cameraFade: cam.fades[ci],
         };
         // Start is the clip's time on the *project* timeline, so the camera video lines up with the voice.
-        args.push({ doc: buildClipDocument(html, cfg, SDK_JS), duration: c.durationSec, start: starts[project.clips.findIndex((x) => x.id === c.id)], camera_on: project.cameraEnabled && c.cameraOn, camera: withCamera ? cam.perClip[ci] : null });
+        args.push({ doc: buildClipDocument(html, cfg, SDK_JS), duration: c.durationSec, start: starts[project.clips.findIndex((x) => x.id === c.id)], camera_on: project.cameraEnabled && c.cameraOn, camera: withCamera ? cam.perClip[ci] : [] });
       }
       const suffix = scope === "selected" && selected ? `-${slug(selected.name)}` : "";
       const out = await exportApi.run(

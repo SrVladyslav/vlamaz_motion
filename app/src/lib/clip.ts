@@ -113,6 +113,8 @@ export interface ClipConfig {
   props?: Record<string, unknown>;
   style?: unknown;
   camera: boolean;
+  /** When the camera slot fades in and out, in seconds into the clip (see lib/camera.ts `cameraFades`). */
+  cameraFade?: { from?: number; dur?: number; inAt?: number; inDur?: number } | null;
 }
 
 const safeScript = (s: string) => s.replace(/<\/(script)/gi, "<\\/$1").replace(/<!--/g, "<\\!--");
@@ -137,7 +139,7 @@ export interface CameraKey {
 /** Checks the values a clip reported once it was loaded in the sandbox. */
 export function checkReady(
   info: { duration: number; props: unknown; camera: CameraKey[] | null; width: number; height: number },
-  want: { camera: boolean },
+  want: { camera: boolean; /** w / h every camera keyframe must have (the camera settings' proportion). */ ratio?: number },
 ): string[] {
   const errors: string[] = [];
   if (!(info.duration > 0.5 && info.duration <= 300)) errors.push(`duration ${info.duration} is out of range (0.5 to 300 seconds).`);
@@ -152,6 +154,12 @@ export function checkReady(
         if (!(k.w > 0 && k.h > 0) || k.x < 0 || k.y < 0 || k.x + k.w > info.width + 1 || k.y + k.h > info.height + 1) {
           errors.push(`camera keyframe at p=${k.p} lies outside the ${info.width}x${info.height} canvas.`);
           break;
+        }
+      }
+      if (want.ratio && want.ratio > 0) {
+        const bad = info.camera.find((k) => k.w > 0 && k.h > 0 && Math.abs(k.w / k.h - want.ratio!) > want.ratio! * 0.03);
+        if (bad) {
+          errors.push(`camera keyframe at p=${bad.p} is ${Math.round(bad.w)}x${Math.round(bad.h)}, but the camera slot must keep the proportion ${Math.round(want.ratio * 1000) / 1000}:1 (w / h) at every size: change its width or height so that w = h * ${Math.round(want.ratio * 1000) / 1000}.`);
         }
       }
     }

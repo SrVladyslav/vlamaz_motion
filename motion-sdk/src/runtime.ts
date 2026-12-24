@@ -30,6 +30,45 @@ export interface MotionConfig {
   style?: StyleTemplate;
   /** False = the clip has no camera slot. */
   camera: boolean;
+  /** The camera slot fades in and out at these times in the clip; the host may change it with a `cameraFade` message. */
+  cameraFade?: CameraFade | null;
+}
+
+/**
+ * When the camera slot fades, in seconds from the clip's start. Out: from `from`, taking `dur` seconds (`from` may be
+ * negative: the fade began in an earlier clip). In: from `inAt`, taking `inDur` seconds. Either half may be left out.
+ */
+export interface CameraFade {
+  from?: number;
+  dur?: number;
+  inAt?: number;
+  inDur?: number;
+}
+
+const fin = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+const toFade = (v: unknown): CameraFade | null => {
+  const o = v as CameraFade | null;
+  if (!o || typeof o !== "object") return null;
+  const out: CameraFade = {};
+  if (fin(o.from) && fin(o.dur)) {
+    out.from = o.from;
+    out.dur = Math.max(0.01, o.dur);
+  }
+  if (fin(o.inAt) && fin(o.inDur)) {
+    out.inAt = o.inAt;
+    out.inDur = Math.max(0.01, o.inDur);
+  }
+  return out.dur !== undefined || out.inDur !== undefined ? out : null;
+};
+
+/** The slot's fade factor at `t` (0 = gone, 1 = whole): the in and the out multiply. */
+export function fadeFactor(f: CameraFade | null, t: number): number {
+  if (!f) return 1;
+  let k = 1;
+  if (f.dur !== undefined) k *= clamp01(1 - (t - f.from!) / f.dur);
+  if (f.inDur !== undefined) k *= clamp01((t - f.inAt!) / f.inDur);
+  return k;
 }
 
 export interface Ctx<P = any> {
@@ -174,6 +213,15 @@ export function scene<P extends Record<string, unknown>, S>(def: SceneDef<P, S>)
   let state: S | undefined;
   let lastT = 0;
   let cameraEl: HTMLElement | null = null;
+  let camFade = toFade(cfg.cameraFade);
+
+  /** After the layout: the slot fades in and out when the host said so (the video drawn over it copies the opacity). */
+  const applyCameraFade = () => {
+    if (!cameraEl || !camFade) return;
+    const k = fadeFactor(camFade, lastT);
+    if (k >= 1) return;
+    cameraEl.style.opacity = String(Math.round((Number(getComputedStyle(cameraEl).opacity) || 0) * k * 1000) / 1000);
+  };
 
   const makeCtx = (t: number): Ctx<P> => {
     const p = duration > 0 ? clamp01(t / duration) : 0;
@@ -220,6 +268,7 @@ export function scene<P extends Record<string, unknown>, S>(def: SceneDef<P, S>)
     }
     def.render(ctx, state as S);
     reapplyLayout();
+    applyCameraFade();
     post({ type: "frame", t: lastT, camera: cameraEl ? cameraPlaced() ?? ctx.camera : null, cameraLook: cameraEl ? cameraLook() : null, ...focusInfo() });
   };
 
@@ -280,6 +329,10 @@ export function scene<P extends Record<string, unknown>, S>(def: SceneDef<P, S>)
       if (m.type === "seek") seek(Number(m.t) || 0);
       else if (m.type === "props") handle.setProps(m.props ?? {});
       else if (m.type === "duration") handle.setDuration(Number(m.duration));
+      else if (m.type === "cameraFade") {
+        camFade = toFade(m.fade);
+        seek(lastT);
+      }
       else if (m.type === "hash") post({ type: "hash", id: m.id, hash: fnv(root!.innerHTML) });
       else if (m.type === "focus") {
         setFocus(Array.isArray(m.ids) ? m.ids.filter((x: unknown): x is string => typeof x === "string") : typeof m.id === "string" ? m.id : null);

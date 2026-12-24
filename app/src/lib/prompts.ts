@@ -1,6 +1,7 @@
 import reference from "../../../motion-sdk/REFERENCE.md?raw";
 import type { Aspect, ComponentInfo, PromptMode, StyleTemplate } from "./types";
 import { CANVAS } from "./types";
+import type { SlotRule } from "./cameraStyle";
 
 export const SDK_REFERENCE: string = reference;
 
@@ -11,6 +12,8 @@ export interface ClipPromptOpts {
   durationSec: number | null;
   mode: PromptMode;
   style: StyleTemplate;
+  /** The camera slot's default size and the proportion every size of it keeps (from Settings > Camera). */
+  cameraSlot?: SlotRule;
 }
 
 const OUTPUT_RULES = `OUTPUT FORMAT: reply with exactly ONE fenced \`\`\`html code block containing the complete clip
@@ -51,9 +54,15 @@ function durationRules(d: number | null): string {
     : `DURATION: the scene duration MUST be exactly ${d} seconds. Pace the animation to fit it.`;
 }
 
-function cameraRules(on: boolean): string {
+/** The sentence about the slot's size: its default and the one shape it may have. */
+export function slotSizeRule(slot: SlotRule): string {
+  const r = Math.round(slot.ratio * 1000) / 1000;
+  return `SLOT SIZE: the default is ${slot.width}x${slot.height} px and its proportion is ${slot.proportion} (w / h = ${r}). Every \`camera\` keyframe MUST keep exactly that proportion (w = h * ${r}): you may make the slot smaller or bigger for the layout (anywhere from ${slot.minWidth} to ${slot.maxWidth} px wide, for example ${slot.minWidth}x${Math.round(slot.minWidth / slot.ratio)} while a chart needs room, or ${slot.maxWidth}x${Math.round(slot.maxWidth / slot.ratio)} for a full-attention moment), and it may move, but it never changes shape.`;
+}
+
+function cameraRules(on: boolean, slot?: SlotRule): string {
   return on
-    ? "CAMERA: ON. Include `camera` keyframes (the presenter's video slot). Keep all content out of the slot. The SDK draws and styles the slot itself (radius and border come from the style template), and the user may move or resize it: never style `.mo-camera` yourself."
+    ? `CAMERA: ON. Include \`camera\` keyframes (the presenter's video slot). Keep all content out of the slot. The SDK draws and styles the slot itself (radius and border come from the style template), and the user may move or resize it: never style \`.mo-camera\` yourself.${slot ? `\n${slotSizeRule(slot)}` : ""}`
     : "CAMERA: OFF. Do not include `camera`. Use the whole canvas.";
 }
 
@@ -106,7 +115,7 @@ export function clipSystemPrompt(o: ClipPromptOpts, revision = false, focus?: Fo
     "",
     modeRules(o.mode),
     durationRules(o.durationSec),
-    cameraRules(o.camera),
+    cameraRules(o.camera, o.cameraSlot),
     revision
       ? "\nThis is a REVISION of an existing clip. Change only what the request asks for. Keep the same props structure, the same visuals and the same timing wherever the request does not touch them. Return the complete updated clip." +
         (focus?.length ? focusRules(focus) : "")
@@ -193,8 +202,8 @@ Rules:
 - Be technically correct. Prefer 4 to 8 steps per clip. One idea per clip.
 - Keep titles under 6 words.`;
 
-export const directorUserPrompt = (description: string, o: { aspect: Aspect; camera: boolean }): string =>
-  `CANVAS: ${CANVAS[o.aspect].w}x${CANVAS[o.aspect].h}\nCAMERA SLOT: ${o.camera ? "yes, keep roughly a quarter of the canvas free for the presenter's video" : "no"}\n\nREQUEST:\n${description.trim()}`;
+export const directorUserPrompt = (description: string, o: { aspect: Aspect; camera: boolean; cameraSlot?: SlotRule }): string =>
+  `CANVAS: ${CANVAS[o.aspect].w}x${CANVAS[o.aspect].h}\nCAMERA SLOT: ${o.camera ? (o.cameraSlot ? `yes, ${o.cameraSlot.width}x${o.cameraSlot.height} px by default, always in the proportion ${o.cameraSlot.proportion} (it may be smaller or bigger, never another shape): keep that space free for the presenter's video` : "yes, keep roughly a quarter of the canvas free for the presenter's video") : "no"}\n\nREQUEST:\n${description.trim()}`;
 
 interface RawStep {
   at?: unknown;

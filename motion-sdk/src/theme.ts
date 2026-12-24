@@ -9,8 +9,11 @@ export interface StyleTemplate {
     stroke?: { thin: number; normal: number; thick: number };
   };
   visuals?: Record<string, Record<string, string | number | boolean>>;
-  /** Look of the camera slot. Anything left out falls back to radius.xl, the accent color and the normal stroke. */
-  camera?: { radius?: number; borderColor?: string; borderWidth?: number };
+  /**
+   * Look of the camera slot. Anything left out falls back to radius.xl, the accent color and the normal stroke.
+   * The host resolves the template's per-format section into this one (the size fields are only for the prompts).
+   */
+  camera?: { radius?: number; borderColor?: string; borderWidth?: number; width?: number; height?: number; proportion?: string };
 }
 
 export const FALLBACK_STYLE: StyleTemplate = {

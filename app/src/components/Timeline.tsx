@@ -1,9 +1,10 @@
-import { Camera, CameraOff, CircleAlert, Film, Loader2, Plus } from "lucide-react";
+import { Check, ChevronDown, Camera, CameraOff, CircleAlert, Film, Loader2, Plus, Sunset, Timer } from "lucide-react";
 import { useRef } from "react";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useStore } from "@/lib/store";
-import { cameraRuns, clipCameras } from "@/lib/camera";
+import { cameraRuns, cameraVoids, clipCameraParts } from "@/lib/camera";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { clipStarts, formatTime, roundTenth, totalDuration } from "@/lib/timeline";
 import type { Clip } from "@/lib/types";
 
@@ -21,7 +22,7 @@ export function Timeline() {
   const playhead = useStore((s) => s.playhead);
   const selected = useStore((s) => s.selectedClipId);
   const drag = useStore((s) => s.libraryDrag);
-  const { select, setPlayhead, setClipDuration, commit, openAddDialog, setZoom, openCameraDialog, setNotice } = useStore.getState();
+  const { select, setPlayhead, setClipDuration, commit, openAddDialog, setZoom, openCameraDialog, setNotice, setCameraFade, syncClipToCamera, patchClip } = useStore.getState();
   const scroller = useRef<HTMLDivElement>(null);
 
   const clips = project.clips;
@@ -53,7 +54,10 @@ export function Timeline() {
   };
 
   const camOn = (c: Clip) => project.cameraEnabled && c.cameraOn;
-  const cams = clipCameras(clips, cameraRuns(clips, project.library));
+  const runs = cameraRuns(clips, project.library);
+  const parts = clipCameraParts(clips, runs);
+  // where a video ends inside a clip: the rest of the clip has an empty camera slot, and the user chooses what to do with it
+  const voids = cameraVoids(clips, runs);
   // while a library video is dragged: the clip whose camera line is under the pointer
   const dropClip = drag ? (document.elementFromPoint(drag.x, drag.y)?.closest("[data-cam-clip]") as HTMLElement | null)?.dataset.camClip : undefined;
 
@@ -120,10 +124,11 @@ export function Timeline() {
           {/* camera lane: click a clip's part to choose its video, or drop a video from My elements on it */}
           <div className="absolute inset-x-0 top-[122px] h-6">
             {clips.map((c, i) => {
-              const cam = cams[i];
-              const startsHere = cam && cam.run.ownerIndex === i;
+              const cam = parts[i];
+              const has = cam.length > 0;
+              const gap = project.cameraEnabled ? voids[i] : null;
               const w = Math.max(c.durationSec * zoom - 2, 12);
-              const name = cam?.run.item.name ?? "";
+              const name = cam[0]?.run.item.name ?? "";
               return (
                 <div
                   key={c.id}
@@ -136,19 +141,86 @@ export function Timeline() {
                     drag && dropClip === c.id && "border-solid border-primary bg-primary/25 text-primary",
                   )}
                   style={{ left: starts[i] * zoom + 1, width: w }}
-                  title={drag ? t("timeline.cameraDrop") : cam ? t("timeline.cameraEdit", { name }) : camOn(c) ? t("timeline.cameraAdd") : t("timeline.cameraOff")}
+                  title={drag ? t("timeline.cameraDrop") : has ? t("timeline.cameraEdit", { name }) : camOn(c) ? t("timeline.cameraAdd") : t("timeline.cameraOff")}
                 >
-                  {cam && (
-                    // the part of the clip the video fills (it may end before the clip does)
+                  {/* the parts of the clip the videos fill (the last one may end before the clip does; a chain has several) */}
+                  {cam.map((part) => (
                     <div
-                      className={cn("pointer-events-none absolute inset-y-0 left-0 bg-cyan/30", !camOn(c) && "bg-white/10")}
-                      style={{ width: Math.min(w, (cam.length / c.durationSec) * (c.durationSec * zoom)) }}
-                    />
+                      key={part.run.part}
+                      className={cn("pointer-events-none absolute inset-y-0 flex items-center gap-1 overflow-hidden bg-cyan/30 px-1.5", part.offset > 0.01 && "border-l border-cyan/70", !camOn(c) && "bg-white/10")}
+                      style={{ left: part.offset * zoom, width: Math.min(w - part.offset * zoom, part.length * zoom) }}
+                    >
+                      <Film className="size-2.5 shrink-0" />
+                      {(part.offset > 0.01 || part.run.ownerIndex === i) && <span className="truncate font-medium">{part.run.item.name}</span>}
+                      {part.offset <= 0.01 && part.run.ownerIndex !== i && <span className="truncate opacity-70">↳ {part.run.item.name}</span>}
+                    </div>
+                  ))}
+                  {!has && (
+                    <span className="relative flex min-w-0 items-center gap-1">{camOn(c) ? <Camera className="size-2.5 shrink-0" /> : <CameraOff className="size-2.5 shrink-0" />}</span>
                   )}
-                  <span className="relative flex min-w-0 items-center gap-1">
-                    {cam ? <Film className="size-2.5 shrink-0" /> : camOn(c) ? <Camera className="size-2.5 shrink-0" /> : <CameraOff className="size-2.5 shrink-0" />}
-                    {startsHere ? <span className="truncate font-medium">{name}</span> : cam ? <span className="truncate opacity-70">↳ {name}</span> : null}
-                  </span>
+                  {/* the menu of the bar: always there; what follows the video's end only where a video ends inside the clip */}
+                  {project.cameraEnabled && (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        {gap ? (
+                          <button
+                            type="button"
+                            title={`${t("cam.void")}. ${t("cam.voidHint")}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className={cn(
+                              "absolute inset-y-0 flex items-center justify-center rounded-r-md border-l border-dashed border-cyan/70 text-cyan transition-colors hover:bg-cyan/25 data-[state=open]:bg-cyan/30",
+                              gap.fadeOut ? "bg-gradient-to-r from-cyan/20 to-transparent" : "bg-black/25",
+                            )}
+                            style={{ left: gap.from * zoom, width: Math.max(8, gap.length * zoom - 2) }}
+                          >
+                            {gap.length * zoom >= 18 && <ChevronDown className="size-3" />}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            title={t("cam.menu")}
+                            onClick={(e) => e.stopPropagation()}
+                            className="absolute inset-y-0 right-0 flex items-center justify-center rounded-r-md bg-black/20 transition-colors hover:bg-white/15 data-[state=open]:bg-white/20"
+                            style={{ width: Math.min(16, w / 2) }}
+                          >
+                            <ChevronDown className="size-3" />
+                          </button>
+                        )}
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent className="min-w-64" onClick={(e) => e.stopPropagation()}>
+                        <DropdownMenuItem onSelect={() => patchClip(c.id, { cameraOn: !c.cameraOn }, { commit: true })}>
+                          {c.cameraOn ? <CameraOff /> : <Camera />}
+                          <span className="font-medium">{c.cameraOn ? t("cam.hideInClip") : t("cam.showInClip")}</span>
+                        </DropdownMenuItem>
+                        {gap && (
+                          <>
+                            <DropdownMenuItem onSelect={() => setCameraFade(gap.ownerClipId, !gap.fadeOut)}>
+                              <Sunset />
+                              <span className="flex flex-col">
+                                <span className="font-medium">{t("cam.voidFade")}</span>
+                                <span className="text-[11px] opacity-70">{t("cam.voidFadeHint")}</span>
+                              </span>
+                              {gap.fadeOut && <Check className="ml-auto" />}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => syncClipToCamera(gap.ownerClipId)}>
+                              <Timer />
+                              <span className="flex flex-col">
+                                <span className="font-medium">{t("cam.voidSync")}</span>
+                                <span className="text-[11px] opacity-70">{t("cam.voidSyncHint")}</span>
+                              </span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => openCameraDialog({ clipId: gap.ownerClipId, addNew: true })}>
+                              <Plus />
+                              <span className="flex flex-col">
+                                <span className="font-medium">{t("cam.voidAdd")}</span>
+                                <span className="text-[11px] opacity-70">{t("cam.voidAddHint")}</span>
+                              </span>
+                            </DropdownMenuItem>
+                          </>
+                        )}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
                 </div>
               );
             })}

@@ -98,6 +98,10 @@ export interface Clip {
   layoutCamera: boolean;
   /** A camera video that starts at this clip. It runs on into the next clips until another take starts (see lib/camera.ts). */
   cameraTake?: CameraTake | null;
+  /** More videos that follow `cameraTake` back to back (each starts where the one before it ends). Only used with a `cameraTake`. */
+  cameraThen?: CameraTake[];
+  /** The camera slot fades out when the last video of this clip's chain ends (instead of staying an empty frame). */
+  cameraFade?: boolean;
   versions: VersionRef[];
   /** Index into versions; -1 = nothing generated yet. */
   current: number;
@@ -171,9 +175,28 @@ export interface StyleTemplate {
     stroke?: { thin: number; normal: number; thick: number };
   };
   visuals?: Record<string, Record<string, string | number | boolean>>;
-  /** Look of the camera slot (the presenter video's frame). Left out = radius.xl, the accent color, the normal stroke. */
-  camera?: { radius?: number; borderColor?: string; borderWidth?: number };
+  /**
+   * The camera slot (the presenter video's frame), per canvas format: `16_9`, `square` and `9_16`. A flat
+   * `{ radius, borderColor, borderWidth }` (older templates) applies to every format. Anything left out falls back to
+   * radius.xl, the accent color, the normal stroke and the app's default size for that format.
+   */
+  camera?: CameraSection;
 }
+
+/** The camera settings of one canvas format. `width` x `height` is the default size on the canvas, `proportion` ("w:h") is kept by every size. */
+export interface CameraFormatSettings {
+  radius: number;
+  borderColor: string;
+  borderWidth: number;
+  width: number;
+  height: number;
+  proportion: string;
+}
+
+export type CameraFormat = "16_9" | "square" | "9_16";
+
+/** What a style template may say about the camera: per format, or one flat look for all. */
+export type CameraSection = Partial<CameraFormatSettings> & Partial<Record<CameraFormat, Partial<CameraFormatSettings>>>;
 
 export interface ConnectorInfo {
   id: string;

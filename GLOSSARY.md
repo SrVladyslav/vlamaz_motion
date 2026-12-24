@@ -84,7 +84,7 @@ An animated arrow between two **Blocks**.
 _Avoid_: Edge, connector
 
 **Style template**:
-A named set of brand design values applied to every **Clip** of a **Project**: global values (palette, corner radii, type, stroke) plus the look of the **Camera slot** (corner radius, border color and width) and of each **Visual**. The default is Vlamaz.
+A named set of brand design values applied to every **Clip** of a **Project**: global values (palette, corner radii, type, stroke) plus the look and size of the **Camera slot** for each video format (corner radius, border color and width, default width and height) and the look of each **Visual**. The default is Vlamaz.
 _Avoid_: Theme, skin
 
 **Visual**:
@@ -112,12 +112,20 @@ All **Versions** created by a single user action, such as one confirmed **Plan**
 _Avoid_: Run, session
 
 **Camera slot**:
-The region of the canvas reserved for the presenter's video. It may move or resize within a **Clip** when the animation needs room. It is also a **Component** (named Camera): the user can select it, move it, resize it with the **Size multiplier**, keep it away from the borders with an **Edge margin** and change its look (corner radius, border color and width, opacity), per **Clip**. Unlike other **Components** it cannot be put in a **Group**, has no **Layer order** (the video is always on top) and the LLM cannot be asked to change it. Its default look comes from the **Style template**. A **Project** has a general camera setting, on by default. While it is on, each **Clip** has its own camera switch, also on by default. A **Clip** with its switch off uses the whole canvas and hides the **Camera video** for its duration, while the voice audio keeps playing. Placing a **Camera video** on a **Clip** switches its camera on.
+The region of the canvas reserved for the presenter's video. It may move or resize within a **Clip** when the animation needs room. It is also a **Component** (named Camera): the user can select it, move it, resize it with the **Size multiplier**, keep it away from the borders with an **Edge margin** and change its look (corner radius, border color and width, opacity), per **Clip**. Unlike other **Components** it cannot be put in a **Group**, has no **Layer order** (the video is always on top) and the LLM cannot be asked to change it. Its default look and size come from the **Style template**, for the **Project**'s video format, and can be overwritten in Settings (see **Camera settings**). A **Project** has a general camera setting, on by default. While it is on, each **Clip** has its own camera switch, also on by default. A **Clip** with its switch off uses the whole canvas and hides the **Camera video** for its duration, while the voice audio keeps playing. Placing a **Camera video** on a **Clip** switches its camera on.
 _Avoid_: Webcam box, PiP
 
 **Camera video**:
-A presenter recording from the **Library**'s Cameras tab, placed on a **Clip**'s camera line in the **Timeline**. It fills the **Camera slot** of that **Clip**, framed by a **Crop** and cut by a **Trim**. A **Camera video** longer than its **Clip** runs on through the following **Clips** (its sound too, even through a **Clip** whose camera switch is off) until it ends or until a **Clip** that has a **Camera video** of its own starts. Placing a long one over such **Clips** asks whether to replace theirs; "no" stops it where theirs begins. Past the end of the video the slot is empty. A **Camera video** is off by default (no video, the slot stays a frame).
+A presenter recording from the **Library**'s Cameras tab, placed on a **Clip**'s camera line in the **Timeline**. It fills the **Camera slot** of that **Clip**, framed by a **Crop** and cut by a **Trim**. A **Camera video** longer than its **Clip** runs on through the following **Clips** (its sound too, even through a **Clip** whose camera switch is off) until it ends or until a **Clip** that has a **Camera video** of its own starts. Placing a long one over such **Clips** asks whether to replace theirs; "no" stops it where theirs begins. Past the end of the video the slot is empty, and the empty stretch offers three choices: fade the slot out, sync the **Clip** to the video's end, or add another video after it (see **Camera chain**). A **Camera video** is off by default (no video, the slot stays a frame).
 _Avoid_: Footage, face cam, take (the stored placement of a **Camera video** on a **Clip** is its camera take in the code)
+
+**Camera chain**:
+The **Camera videos** one **Clip** starts, shown as tabs "Clip 1", "Clip 2"… in the camera popup. The first starts with the **Clip**; each next one starts where the one before it ends, which may be in the middle of a **Clip**. Only the last decides what happens after it: the slot stays empty, or fades out. A **Clip** that has a **Camera video** of its own cuts the chain of an earlier **Clip** where it starts.
+_Avoid_: Playlist, sequence
+
+**Camera settings**:
+The look (corner radius, border color and width) and the size (width, height, and the proportion they make) of the **Camera slot**, one set for each video format (16:9 YouTube, 1:1 Instagram, 9:16 TikTok and Reels). They start from the **Style template** and anything the user changes in Settings (Camera tab) overwrites it, until reset to the template's value. The size is also what the LLM is told: it may make the slot smaller or bigger in a **Clip**, but every size keeps the proportion.
+_Avoid_: Camera preset
 
 **Library**:
 The project's "My elements": files the user uploaded, copied into the project folder, in three tabs. **Cameras** are **Camera videos** to place on the **Timeline**. **Effects** are sound effects, each described by a name, a usage (when to use it) and an effect (what it sounds like), so they can later be added to animations automatically. **Videos** are external videos to use inside the canvas (stored for now, not placed yet). Opened from the "My elements" button under the left panel, it slides up over the generate panel.

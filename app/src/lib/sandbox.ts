@@ -68,7 +68,7 @@ interface ReadyInfo {
  */
 export async function validateInSandbox(
   html: string,
-  opts: { sdk: string; style: unknown; W: number; H: number; camera: boolean; duration: number | null },
+  opts: { sdk: string; style: unknown; W: number; H: number; camera: boolean; /** w / h the camera slot must keep. */ cameraRatio?: number; duration: number | null },
 ): Promise<ValidationOutcome> {
   const config: ClipConfig = { width: opts.W, height: opts.H, camera: opts.camera, style: opts.style };
   if (opts.duration != null) config.duration = opts.duration;
@@ -113,7 +113,7 @@ export async function validateInSandbox(
       return { errors };
     }
     const info = ready as unknown as ReadyInfo & SdkMessage;
-    errors.push(...checkReady(info, { camera: opts.camera }));
+    errors.push(...checkReady(info, { camera: opts.camera, ratio: opts.cameraRatio }));
     if (errors.length) return { errors };
 
     const d = info.duration;

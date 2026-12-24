@@ -570,7 +570,7 @@ async fn export_run(
         }
     } else {
         for c in params.clips.iter_mut() {
-            c.camera = None;
+            c.camera.clear();
         }
         params.audio.clear();
     }

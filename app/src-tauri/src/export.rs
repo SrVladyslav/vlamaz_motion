@@ -21,8 +21,8 @@ use tokio::process::{Child, ChildStdout, Command};
 use tokio::sync::Notify;
 use tokio_tungstenite::tungstenite::Message;
 
-/// The camera video a clip shows, already cut to this clip: where it starts in the source, how long it plays here
-/// and how it is framed in the camera slot (the same numbers as the preview's `cropBox`).
+/// A camera video a clip shows, already cut to this clip: where it starts in the source, when it starts in the clip,
+/// how long it plays here and how it is framed in the camera slot (the same numbers as the preview's `cropBox`).
 #[derive(Deserialize, Clone, Debug)]
 pub struct ExportCamera {
     /// Project-relative path, checked and resolved by the command.
@@ -32,6 +32,9 @@ pub struct ExportCamera {
     pub zoom: f64,
     pub cx: f64,
     pub cy: f64,
+    /// Seconds after the clip's start where this video begins (0 unless an earlier video of the chain ends inside the clip).
+    #[serde(default)]
+    pub offset: f64,
     #[serde(skip)]
     pub path: PathBuf,
 }
@@ -56,9 +59,9 @@ pub struct ExportClip {
     /// Start on the global timeline, seconds.
     pub start: f64,
     pub camera_on: bool,
-    /// The camera video playing in this clip, if any (drawn only when `camera_on`).
+    /// The camera videos playing in this clip, in order, if any (drawn only when `camera_on`).
     #[serde(default)]
-    pub camera: Option<ExportCamera>,
+    pub camera: Vec<ExportCamera>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -84,7 +87,7 @@ impl ExportParams {
         let clips = self
             .clips
             .iter_mut()
-            .filter_map(|c| c.camera.as_mut())
+            .flat_map(|c| c.camera.iter_mut())
             .map(|c| (&c.video, &mut c.path));
         let audio = self.audio.iter_mut().map(|a| (&a.video, &mut a.path));
         clips.chain(audio)
@@ -134,12 +137,17 @@ pub fn validate_params(p: &ExportParams) -> Result<(), String> {
         if c.doc.len() > MAX_DOC_BYTES {
             return Err(format!("Clip {} is too large", i + 1));
         }
-        if let Some(cam) = &c.camera {
-            let ok = [cam.src_start, cam.length, cam.zoom, cam.cx, cam.cy]
+        if c.camera.len() > MAX_CLIPS {
+            return Err(format!("Clip {} has too many camera videos", i + 1));
+        }
+        for cam in &c.camera {
+            let ok = [cam.src_start, cam.length, cam.zoom, cam.cx, cam.cy, cam.offset]
                 .iter()
                 .all(|v| v.is_finite())
                 && cam.src_start >= 0.0
                 && cam.length >= 0.0
+                && cam.offset >= 0.0
+                && cam.offset <= MAX_CLIP_SECONDS
                 && cam.length <= MAX_CLIP_SECONDS
                 && (1.0..=8.0).contains(&cam.zoom)
                 && (0.0..=1.0).contains(&cam.cx)
@@ -686,6 +694,15 @@ async fn kill_tree(child: &mut Child) {
 
 // ---------------------------------------------------------------- camera decoding
 
+/// Which of a clip's camera videos is on at output frame `k` of the clip (they follow each other, so at most one).
+fn active_camera(cams: &[&ExportCamera], k: u64, fps: u32) -> Option<usize> {
+    cams.iter().position(|c| {
+        let a = (c.offset * fps as f64).round() as u64;
+        let n = (c.length * fps as f64).round() as u64;
+        k >= a && k < a + n
+    })
+}
+
 /// Splits an ffmpeg `image2pipe` MJPEG stream into individual JPEG files.
 struct JpegStream {
     out: ChildStdout,
@@ -818,7 +835,7 @@ pub enum ExportEvent {
 /// and styled that element for this frame (the template's radius and border, the user's move, size and look),
 /// so the exported video matches the preview and nothing is styled twice here.
 const CAM_HELPER: &str = r#"window.__cam=(function(){let img=null;return{async set(url,r,c){const el=document.querySelector('.mo-camera');if(!el)return;
-if(!url||!r){el.style.visibility='hidden';return;}
+if(!url||!r){if(img){img.remove();img=null;}return;}
 el.style.visibility='visible';
 if(!img||img.parentNode!==el){img=new Image();img.style.cssText='position:absolute;display:block;max-width:none;max-height:none';el.appendChild(img);}
 img.src=url;try{await img.decode();}catch(e){}
@@ -1111,28 +1128,49 @@ where
         cdp.eval("document.fonts ? document.fonts.ready.then(()=>true) : true")
             .await?;
 
-        // The video is drawn only while the camera slot is on; past the end of the video the slot is hidden.
-        let cam = clip
+        // The videos are drawn only while the camera slot is on. Past the end of the last video the slot stays an empty
+        // frame, like in the preview (the clip's own fade-out, if the user asked for one, is done by the SDK).
+        let cams: Vec<&ExportCamera> = clip
             .camera
-            .as_ref()
-            .filter(|c| params.with_camera && clip.camera_on && c.length > 0.0);
-        let use_cam = cam.is_some();
-        let mut decoder = None;
-        let mut crop = "null".to_string();
-        if let Some(c) = cam {
+            .iter()
+            .filter(|c| params.with_camera && clip.camera_on && c.length > 0.0)
+            .collect();
+        let use_cam = !cams.is_empty();
+        let crops: Vec<String> = cams
+            .iter()
+            .map(|c| json!({ "zoom": c.zoom, "cx": c.cx, "cy": c.cy }).to_string())
+            .collect();
+        let mut decoder: Option<(Child, JpegStream)> = None;
+        let mut on: Option<usize> = None;
+        if use_cam {
             cdp.eval(CAM_HELPER).await?;
-            crop = json!({ "zoom": c.zoom, "cx": c.cx, "cy": c.cy }).to_string();
-            decoder = Some(spawn_camera_decoder(
-                ffmpeg,
-                &c.path,
-                c.src_start,
-                c.length.min(clip.duration),
-                fps,
-            )?);
         }
 
         for k in 0..n {
             let t = (k as f64 / fps as f64).min(clip.duration);
+            // a new video of the chain starts: it gets its own decoder
+            let want = if use_cam {
+                active_camera(&cams, k as u64, fps)
+            } else {
+                None
+            };
+            if want != on {
+                if let Some((mut c, _)) = decoder.take() {
+                    kill_tree(&mut c).await;
+                }
+                on = want;
+                if let Some(i) = want {
+                    let c = cams[i];
+                    decoder = Some(spawn_camera_decoder(
+                        ffmpeg,
+                        &c.path,
+                        c.src_start,
+                        c.length.min((clip.duration - c.offset).max(0.0)),
+                        fps,
+                    )?);
+                }
+            }
+            let crop = want.map(|i| crops[i].as_str()).unwrap_or("null");
             let frame_job = async {
                 let mut cam_url: Option<String> = None;
                 if let Some((_, jpeg)) = decoder.as_mut() {
@@ -1245,7 +1283,7 @@ window.__motion={ready:true,errors:[],seek:function(t){document.getElementById('
             duration: 1.0,
             start,
             camera_on: false,
-            camera: None,
+            camera: vec![],
         };
         let dir = std::env::temp_dir().join(format!("vlamaz-export-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1364,7 +1402,7 @@ window.__motion={ready:true,errors:[],seek:function(t){document.getElementById('
             duration,
             start,
             camera_on: false,
-            camera: None,
+            camera: vec![],
         }
     }
 
@@ -1404,10 +1442,11 @@ window.__motion={ready:true,errors:[],seek:function(t){document.getElementById('
             zoom,
             cx,
             cy: 0.5,
+            offset: 0.0,
             path: PathBuf::new(),
         };
         let mut c = clip(0.0, 5.0);
-        c.camera = Some(cam(1.5, 0.4));
+        c.camera = vec![cam(1.5, 0.4)];
         assert!(validate_params(&params(vec![c.clone()])).is_ok());
         for bad in [
             cam(0.5, 0.5),
@@ -1415,7 +1454,17 @@ window.__motion={ready:true,errors:[],seek:function(t){document.getElementById('
             cam(f64::NAN, 0.5),
             cam(9.0, 0.5),
         ] {
-            c.camera = Some(bad);
+            c.camera = vec![bad];
+            assert!(validate_params(&params(vec![c.clone()])).is_err());
+        }
+        // a chain of videos: each one is checked, and a start in the clip must be a sane number
+        let mut late = cam(1.0, 0.5);
+        late.offset = 2.5;
+        c.camera = vec![cam(1.0, 0.5), late.clone()];
+        assert!(validate_params(&params(vec![c.clone()])).is_ok());
+        for off in [-1.0, f64::NAN, f64::INFINITY] {
+            late.offset = off;
+            c.camera = vec![cam(1.0, 0.5), late.clone()];
             assert!(validate_params(&params(vec![c.clone()])).is_err());
         }
         let snd = |start: f64, len: f64| ExportAudio {
@@ -1454,6 +1503,36 @@ window.__motion={ready:true,errors:[],seek:function(t){document.getElementById('
         );
         // the export may start after zero: delays are relative to its first clip
         assert!(audio_graph(&[&y], 10.0).contains("adelay=2500"));
+    }
+
+    #[test]
+    fn videos_of_a_chain_take_over_from_each_other_at_their_offset() {
+        let cam = |offset: f64, length: f64| ExportCamera {
+            video: String::new(),
+            src_start: 0.0,
+            length,
+            zoom: 1.0,
+            cx: 0.5,
+            cy: 0.5,
+            offset,
+            path: PathBuf::new(),
+        };
+        let (a, b) = (cam(0.0, 2.0), cam(2.0, 1.0));
+        let both = [&a, &b];
+        assert_eq!(active_camera(&both, 0, 30), Some(0));
+        assert_eq!(active_camera(&both, 59, 30), Some(0));
+        assert_eq!(active_camera(&both, 60, 30), Some(1));
+        assert_eq!(active_camera(&both, 89, 30), Some(1));
+        // after the last video the slot is empty
+        assert_eq!(active_camera(&both, 90, 30), None);
+        assert_eq!(active_camera(&[], 0, 30), None);
+    }
+
+    #[test]
+    fn camera_helper_leaves_an_empty_slot_after_the_video() {
+        // no picture: the helper removes the last frame but never hides or restyles the slot
+        assert!(CAM_HELPER.contains("img.remove()"));
+        assert!(!CAM_HELPER.contains("visibility='hidden'"));
     }
 
     #[test]

@@ -50,6 +50,10 @@ Motion.scene({
    says `CAMERA: OFF`, omit `camera` and use the full canvas. The SDK draws the slot (`.mo-camera`)
    itself, with the radius and border of the style template: never style or move it from your code.
    The user may move, resize or restyle it afterwards (it is a component named `camera`).
+   **Camera size.** The app tells you the slot's default size and its proportion (for example
+   `360x360`, proportion `1:1`; the user sets them per video format). Make the slot smaller or bigger
+   when the layout needs it (the app gives the allowed width range), but EVERY keyframe must keep that
+   exact proportion (`w / h`): a clip may use 240x240 and another 480x480, never 400x300 for a 1:1 slot.
 6. One `Motion.scene(...)` call. No other scripts. No external resources.
 
 ### Visuals: `Motion.visual.*(ctx.root, options)` each returns `{ el, update(k) }`

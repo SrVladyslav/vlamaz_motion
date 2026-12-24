@@ -50,7 +50,7 @@ export const Motion = {
   },
 };
 
-export type { Ctx, SceneDef, CameraKey, CameraRect, MotionConfig, MotionHandle } from "./runtime";
+export type { Ctx, SceneDef, CameraKey, CameraRect, CameraFade, MotionConfig, MotionHandle } from "./runtime";
 export type { Visual } from "./visuals";
 
 (globalThis as unknown as { Motion: typeof Motion }).Motion = Motion;

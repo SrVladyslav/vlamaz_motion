@@ -91,7 +91,7 @@ To keep animations and sizes intact: `reapplyLayout()` runs after every `render`
 
 ## 7. Style templates
 
-One JSON file per template in `style-templates/`: global values, the look of the **Camera slot** (`camera`: corner radius, border color and width; left out = the global `xl` radius, the accent color and the normal stroke), plus a section per **Visual**.
+One JSON file per template in `style-templates/`: global values, the **Camera settings** (`camera`: one section per format, `16_9`, `square` and `9_16`, each with `radius`, `borderColor`, `borderWidth`, a default `width` and `height` and their `proportion`; an older flat `camera` section applies to every format; left out = the global `xl` radius, the accent color, the normal stroke and a default size), plus a section per **Visual**.
 
 ```json
 {
@@ -105,7 +105,7 @@ One JSON file per template in `style-templates/`: global values, the look of the
     "radius": { "sm": 4, "md": 6, "lg": 8, "xl": 12, "pill": 9999 },
     "font": { "heading": "Rubik", "body": "Poppins" }
   },
-  "camera": { "radius": 40, "borderColor": "#FCA702", "borderWidth": 4 },
+  "camera": { "16_9": { "radius": 40, "borderColor": "#FCA702", "borderWidth": 4, "width": 360, "height": 360, "proportion": "1:1" }, "square": { "…": "…" }, "9_16": { "…": "…" } },
   "visuals": { "histogram": { "barRadius": 4 }, "table": { "headerFill": "surface" } }
 }
 ```
@@ -208,11 +208,11 @@ This is the editor. With no project open, the Welcome screen (11.1) is shown ins
 
 Dragging a card from the Cameras tab is pointer based, not HTML5 drag and drop: with the window-level file drop on, WebView2 does not deliver HTML5 drag events inside the page. The ghost is a portal and the drop target is any element with `data-cam-clip`, found with `elementFromPoint`.
 
-**Camera take** (`clip.cameraTake`: `itemId`, `inSec`/`outSec` for the **Trim**, `zoom`/`cx`/`cy` for the **Crop**). `lib/camera.ts` turns the clips into **runs**: a take starts at its clip and plays for its trimmed length, cut at the next clip that has a take and at the end of the timeline. Nothing is stored for the clips a run passes through, so moving, deleting or stretching clips needs no bookkeeping. `clipCameras` says what each clip shows (source start, length), `takesInTheWay` finds the later takes a new video would cut off (the "replace them?" question), and `exportCamera` builds the export arguments.
+**Camera take** (`clip.cameraTake`: `itemId`, `inSec`/`outSec` for the **Trim**, `zoom`/`cx`/`cy` for the **Crop**). `lib/camera.ts` turns the clips into **runs**: a take starts at its clip and plays for its trimmed length, cut at the next clip that has a take and at the end of the timeline. Nothing is stored for the clips a run passes through, so moving, deleting or stretching clips needs no bookkeeping. `clipCameras` says what each clip shows (source start, length), `takesInTheWay` finds the later takes a new video would cut off (the "replace them?" question), and `exportCamera` builds the export arguments. More videos may follow a take back to back (`clip.cameraThen`, the **Camera chain**): each run starts where the previous one ends, so a clip can show several (`clipCameraParts`, each with its `offset` into the clip) and the export sends a list per clip. `cameraVoids` finds where a chain ends inside a clip: the timeline shows a button there with *Fade out* (`clip.cameraFade`, sent to the SDK as `cameraFade`), *Sync clip* (sets that clip's length to the chain's end) and *Add new clip* (opens the popup on a new tab).
 
 **Crop maths.** The video covers the slot (`max(fw/vw, fh/vh)`), is enlarged by `zoom` and placed so (`cx`, `cy`), in the video's own 0..1 coordinates, sits at the slot's centre as far as the edges allow, so no strip is ever empty. `cropBox` (TypeScript, used by the preview and the popup) and `CAM_HELPER` (JavaScript injected into the export page) are two copies of the same arithmetic; a Rust test pins the expressions.
 
-**Popup** (`CameraDialog`): step 1 picks a Cameras item (or uploads one), step 2 shows the video in the slot's shape (drag to move, slider or wheel to zoom) over a length line with a handle for each end of the **Trim**. The slot's shape is taken from the clip's own `camera` component when it has been generated, else 4:3. A drop on a clip that already shows a video asks first and then jumps to step 2. Accepting with a video that runs into later takes asks whether to replace them; "no" keeps them and the video stops there. Setting a take switches the clip's camera on. The old project-wide `cameraVideo` is migrated on load into a library item and a take on the first clip (which then runs through every clip, as before).
+**Popup** (`CameraDialog`): step 1 picks a Cameras item (or uploads one), step 2 shows the video in the slot's shape (drag to move, slider or wheel to zoom) over a length line with a handle for each end of the **Trim**. The slot's shape is taken from the clip's own `camera` component when it has been generated, else 4:3. A drop on a clip that already shows a video asks first and then jumps to step 2. The popup has one tab per video of the chain ("Clip 1", "Clip 2"…) and a `+` that adds the next one; accepting saves the whole chain. Accepting with a video that runs into later takes asks whether to replace them; "no" keeps them and the video stops there. Setting a take switches the clip's camera on. The old project-wide `cameraVideo` is migrated on load into a library item and a take on the first clip (which then runs through every clip, as before).
 
 ### 11.1 Welcome screen
 
@@ -249,7 +249,7 @@ Preview runs in the system webview ([ADR 0003](adr/0003-preview-in-the-system-we
 
 1. For each frame at the project's 30 or 60 fps, the exporter calls `seek(t)` in the isolated page and captures the frame at the **Aspect preset** size (1920×1080, 1080×1080 or 1080×1920; 4K for horizontal).
 2. Frames are piped to ffmpeg, which encodes H.264 mp4.
-3. **Animation with camera** (available only when a **Camera video** is placed on a clip): for each clip the UI sends the video it shows, already cut to that clip (`src_start`, `length`) with its **Crop**. The video is decoded from `src_start`, each frame is drawn inside the slot (`.mo-camera`, which the SDK has placed and styled: corner radius, border, the user's move and size), and past the end of the video the slot is hidden. The sound is mixed separately: the UI sends one stretch per run, ffmpeg places each with `adelay` and sums them with `amix` (`normalize=0`, the stretches never overlap), and a video without a sound track is skipped. Clips with the camera switch off show no video, and the sound continues.
+3. **Animation with camera** (available only when a **Camera video** is placed on a clip): for each clip the UI sends the video it shows, already cut to that clip (`src_start`, `length`) with its **Crop**. The video is decoded from `src_start`, each frame is drawn inside the slot (`.mo-camera`, which the SDK has placed and styled: corner radius, border, the user's move and size), and past the end of the last video the slot stays an empty frame, like in the preview (a clip's fade-out, if any, is done by the SDK). A clip may show several videos one after the other: the UI sends them as a list with their start inside the clip and the backend switches decoders at that frame. The sound is mixed separately: the UI sends one stretch per run, ffmpeg places each with `adelay` and sums them with `amix` (`normalize=0`, the stretches never overlap), and a video without a sound track is skipped. Clips with the camera switch off show no video, and the sound continues.
 4. **Animation only**: the same pipeline without the camera layer. The output is opaque.
 
 "Export" renders the whole timeline into `renders/`. "Export this clip" renders one clip. Transitions are plain cuts.

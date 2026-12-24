@@ -10,12 +10,15 @@ import { validateInSandbox } from "./sandbox";
 import { translate, useLang } from "@/i18n";
 import { api, fileUrl, runConnector, type ProjectSummary } from "./tauri";
 import { nameFromPath, probeMedia } from "./media";
-import { totalDuration } from "./timeline";
+import { clipStarts, totalDuration } from "./timeline";
+import { cameraRuns, cameraVoids, withoutItem } from "./camera";
+import { FORMAT_OF_ASPECT, loadCameraOverrides, patchOverrides, resolveCamera, saveCameraOverrides, slotRule, withCameraSettings, type CameraField, type CameraOverride, type CameraOverrides, type SlotRule } from "./cameraStyle";
 import {
   CANVAS,
   type AppSettings,
   type Clip,
   type ComponentInfo,
+  type CameraFormat,
   type CameraTake,
   type ConnectorInfo,
   type Job,
@@ -139,12 +142,23 @@ interface State {
   libraryDrag: { itemId: string; x: number; y: number } | null;
   setLibraryDrag(d: State["libraryDrag"]): void;
   /** The "camera video" popup of one clip. `itemId` = a video already picked (dropped), which skips the first step. */
-  cameraDialog: { clipId: string; itemId?: string } | null;
+  cameraDialog: { clipId: string; itemId?: string; /** Open on a new, empty "+" tab after the clip's videos. */ addNew?: boolean } | null;
   openCameraDialog(d: State["cameraDialog"]): void;
   /** A library video was dropped on a clip's camera line: opens the framing popup (asking first if the clip already shows a video). */
   requestCameraVideo(clipId: string, itemId: string): void;
-  /** Puts (or with null removes) the camera take of a clip. `clearTakesOf` = following clips whose own video the new one replaces. */
-  setCameraTake(clipId: string, take: CameraTake | null, opts?: { clearTakesOf?: string[] }): void;
+  /** Sets the videos a clip starts, in order (none = removes them). `clearTakesOf` = following clips whose own video the new ones replace. */
+  setCameraChain(clipId: string, takes: CameraTake[], opts?: { clearTakesOf?: string[] }): void;
+  /** The camera slot fades out (or not) when the videos that `clipId` started have ended. */
+  setCameraFade(clipId: string, on: boolean): void;
+  /** Cuts or stretches the clip the videos of `clipId` end in so that clip ends together with them. */
+  syncClipToCamera(clipId: string): void;
+
+  /** What the user changed in Settings > Camera, per canvas format, over the style template. */
+  cameraOverrides: CameraOverrides;
+  /** A field set to `undefined` goes back to the style template's value. */
+  setCameraOverride(format: CameraFormat, patch: Partial<Record<CameraField, CameraOverride[CameraField] | undefined>>): void;
+  /** Back to the style template's values: the given fields, or all of the format. */
+  resetCameraOverride(format: CameraFormat, fields?: CameraField[]): void;
 
   addClip(index: number, spec: NewClipSpec, batch?: string): string;
   startPlan(script: string, manual: boolean, kind?: "plan" | "director", insertAt?: number): Promise<void>;
@@ -264,7 +278,11 @@ export const useStore = create<State>((set, get) => {
     return { id, model: p.model };
   }
 
-  const styleOf = (p: Project): StyleTemplate => get().styles.find((s) => s.id === p.styleId) ?? get().styles[0];
+  const baseStyleOf = (p: Project): StyleTemplate => get().styles.find((s) => s.id === p.styleId) ?? get().styles[0];
+  /** The project's style template with its camera section resolved for the project's format (template + the user's settings). */
+  const styleOf = (p: Project): StyleTemplate => withCameraSettings(baseStyleOf(p), p.aspect, get().cameraOverrides);
+  /** The camera slot's default size and the proportion its sizes keep, for the model. */
+  const slotOf = (p: Project): SlotRule => slotRule(resolveCamera(baseStyleOf(p), get().cameraOverrides, FORMAT_OF_ASPECT[p.aspect]), p.aspect);
 
   /** One connector call with live status. Handles queue pause on rate limits. */
   async function callConnector(jobId: string, call: ConnectorCall, attempt: number): Promise<string> {
@@ -393,7 +411,8 @@ export const useStore = create<State>((set, get) => {
     const { w, h } = CANVAS[p.aspect];
     const camera = p.cameraEnabled && clip.cameraOn;
     const fixed = kind === "revise" ? clip.durationSec : clip.autoDuration ? null : clip.durationSec;
-    const system = clipSystemPrompt({ aspect: p.aspect, camera, durationSec: fixed, mode: clip.promptMode, style }, kind === "revise", focus);
+    const slot = slotOf(p);
+    const system = clipSystemPrompt({ aspect: p.aspect, camera, durationSec: fixed, mode: clip.promptMode, style, cameraSlot: slot }, kind === "revise", focus);
     let prompt: string;
     if (kind === "revise") {
       const html = await get().getClipHtml(clip);
@@ -407,7 +426,7 @@ export const useStore = create<State>((set, get) => {
         { system, prompt },
         {
           call: (req, attempt) => callConnector(job.id, req, attempt),
-          validate: (html) => validateInSandbox(html, { sdk: SDK_JS, style, W: w, H: h, camera, duration: fixed }),
+          validate: (html) => validateInSandbox(html, { sdk: SDK_JS, style, W: w, H: h, camera, cameraRatio: slot.ratio, duration: fixed }),
           onStatus: (status, _message, attempt) => {
             // The pipeline reports English log-style text; the UI shows its own translation of each state.
             const message = status === "validating" ? translate("job.validating") : attempt === 0 ? translate("job.generating") : translate("job.retryOf", { n: attempt, max: MAX_RETRIES });
@@ -716,6 +735,16 @@ export const useStore = create<State>((set, get) => {
     setLibraryTab: (libraryTab) => set({ libraryTab }),
     libraryDrag: null,
     setLibraryDrag: (libraryDrag) => set({ libraryDrag }),
+    cameraOverrides: loadCameraOverrides(),
+    setCameraOverride(format, patch) {
+      const next = patchOverrides(get().cameraOverrides, format, patch);
+      saveCameraOverrides(next);
+      set({ cameraOverrides: next });
+    },
+    resetCameraOverride(format, fields) {
+      const all: CameraField[] = ["radius", "borderColor", "borderWidth", "width", "height"];
+      get().setCameraOverride(format, Object.fromEntries((fields ?? all).map((f) => [f, undefined])));
+    },
     cameraDialog: null,
     openCameraDialog: (cameraDialog) => set({ cameraDialog }),
     requestCameraVideo(clipId, itemId) {
@@ -757,7 +786,7 @@ export const useStore = create<State>((set, get) => {
       patchProject((proj) => ({
         ...proj,
         library: proj.library.filter((i) => i.id !== id),
-        clips: proj.clips.map((c) => (c.cameraTake?.itemId === id ? { ...c, cameraTake: null } : c)),
+        clips: proj.clips.map((c) => withoutItem(c, id)),
       }));
       // Older snapshots still name the file, and the file is going: undo must not go back past this.
       set({ undoStack: [], redoStack: [] });
@@ -767,16 +796,41 @@ export const useStore = create<State>((set, get) => {
         set({ notice: String(e) });
       }
     },
-    setCameraTake(clipId, take, opts) {
+    setCameraChain(clipId, takes, opts) {
       get().commit();
       const clear = new Set(opts?.clearTakesOf ?? []);
       patchProject((p) => ({
         ...p,
         clips: p.clips.map((c) => {
-          if (c.id === clipId) return { ...c, cameraTake: take, cameraOn: take && p.cameraEnabled ? true : c.cameraOn };
-          return clear.has(c.id) ? { ...c, cameraTake: null } : c;
+          if (c.id === clipId) {
+            const [head, ...rest] = takes;
+            return {
+              ...c,
+              cameraTake: head ?? null,
+              cameraThen: rest.length ? rest : undefined,
+              cameraFade: head ? c.cameraFade : undefined,
+              cameraOn: head && p.cameraEnabled ? true : c.cameraOn,
+            };
+          }
+          return clear.has(c.id) ? { ...c, cameraTake: null, cameraThen: undefined, cameraFade: undefined } : c;
         }),
       }));
+    },
+    setCameraFade(clipId, on) {
+      get().commit();
+      patchClipLocal(clipId, { cameraFade: on ? true : undefined });
+    },
+    syncClipToCamera(clipId) {
+      const p = get().project;
+      if (!p) return;
+      const runs = cameraRuns(p.clips, p.library);
+      const voids = cameraVoids(p.clips, runs);
+      const i = voids.findIndex((v) => v?.ownerClipId === clipId);
+      if (i < 0) return;
+      // up to the hundredth, so no part of the video is cut off by rounding
+      const d = Math.min(600, Math.max(1, Math.ceil((voids[i]!.end - clipStarts(p.clips)[i]) * 100 - 1e-6) / 100));
+      get().commit();
+      patchClipLocal(p.clips[i].id, { durationSec: d, autoDuration: false });
     },
 
     addClip(index, spec, batch) {
@@ -798,7 +852,7 @@ export const useStore = create<State>((set, get) => {
       set({ planFlow: { stage: "planning", script, clips: [], jobId: job.id, director } });
       const proj = get().project!;
       const system = director ? DIRECTOR_SYSTEM : PLAN_SYSTEM;
-      const first = director ? directorUserPrompt(script, { aspect: proj.aspect, camera: proj.cameraEnabled }) : planUserPrompt(script);
+      const first = director ? directorUserPrompt(script, { aspect: proj.aspect, camera: proj.cameraEnabled, cameraSlot: slotOf(proj) }) : planUserPrompt(script);
       const normalize = director ? normalizeDirector : normalizePlan;
       try {
         let plan: PlannedClip[] = [];
@@ -893,7 +947,7 @@ export const useStore = create<State>((set, get) => {
           const proj = get().project!;
           const job = newJob("plan", translate("job.titleDirector", { name: clip.name }), id);
           addJob(job);
-          const reply = await callConnector(job.id, { system: DIRECTOR_SYSTEM, prompt: directorUserPrompt(clip.prompt, { aspect: proj.aspect, camera: proj.cameraEnabled }) }, 0);
+          const reply = await callConnector(job.id, { system: DIRECTOR_SYSTEM, prompt: directorUserPrompt(clip.prompt, { aspect: proj.aspect, camera: proj.cameraEnabled, cameraSlot: slotOf(proj) }) }, 0);
           const plan = normalizeDirector(extractJson(reply));
           if (plan.length === 0) {
             appendLog(job.id, `\n[invalid script reply]\n${reply.slice(0, 4000)}\n`);

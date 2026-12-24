@@ -1,10 +1,11 @@
 import { Loader2, Pause, Play, SkipBack, Square, TriangleAlert } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "@/i18n";
 import type { ClipConfig } from "@/lib/clip";
 import { createClipFrame, registerDocument, type ClipFrameHandle } from "@/lib/sandbox";
 import { SDK_JS, useStore } from "@/lib/store";
-import { cameraRuns, cropBox, runAt } from "@/lib/camera";
+import { cameraFades, cameraRuns, cropBox, runAt, type CameraFade } from "@/lib/camera";
+import { cameraSignature, FORMAT_OF_ASPECT, resolveCamera, withCameraSettings } from "@/lib/cameraStyle";
 import { useFileUrl } from "@/lib/useFileUrl";
 import { formatTime, locate, totalDuration } from "@/lib/timeline";
 import { CANVAS, type Clip, type ComponentInfo, type LayoutOffsets } from "@/lib/types";
@@ -49,7 +50,11 @@ export function Player() {
   const total = totalDuration(clips);
   const loc = locate(clips, playhead);
   const { w: W, h: H } = CANVAS[project.aspect];
-  const style = styles.find((s) => s.id === project.styleId) ?? styles[0];
+  const cameraOverrides = useStore((s) => s.cameraOverrides);
+  const baseStyle = styles.find((s) => s.id === project.styleId) ?? styles[0];
+  // the camera settings of this format (style template, overwritten by Settings > Camera) are part of the style the clips are built with
+  const style = useMemo(() => withCameraSettings(baseStyle, project.aspect, cameraOverrides), [baseStyle, project.aspect, cameraOverrides]);
+  const cameraSig = baseStyle ? cameraSignature(resolveCamera(baseStyle, cameraOverrides, FORMAT_OF_ASPECT[project.aspect])) : "";
   const current: Clip | undefined = loc ? clips[loc.index] : undefined;
 
   const hostRef = useRef<HTMLDivElement>(null);
@@ -75,6 +80,11 @@ export function Player() {
   // The camera video playing at the playhead: it starts with the clip that carries it and may run on through the next ones.
   const runs = cameraRuns(clips, project.library);
   const run = runAt(runs, playhead);
+  // when the camera slot fades out in each clip (the user's "Fade out" choice for the end of a video)
+  const fades = cameraFades(clips, runs);
+  const fadeOf = useRef(new Map<string, CameraFade | null>());
+  fadeOf.current = new Map(clips.map((c, i) => [c.id, fades[i]]));
+  const fadeSig = fades.map((f) => (f ? [f.from, f.dur, f.inAt, f.inDur].map((v) => (v === undefined ? "" : v.toFixed(3))).join("/") : "-")).join(",");
   const videoSrc = useFileUrl(project.id, run?.item.file);
   const wantedTime = run ? run.take.inSec + (playhead - run.tlStart) : 0;
   const latest = useRef({ playhead, loc, clips, wantedTime, run: !!run, playing });
@@ -91,7 +101,7 @@ export function Player() {
   const scale = Math.max(0.05, Math.min((box.w - 24) / W, (box.h - 24) / H));
 
   // ---- keep an iframe for the current clip and the next one (so the cut is instant)
-  const wantedKey = (c: Clip) => `${c.versions[c.current]?.id}|${project.cameraEnabled && c.cameraOn}|${project.aspect}|${project.styleId}`;
+  const wantedKey = (c: Clip) => `${c.versions[c.current]?.id}|${project.cameraEnabled && c.cameraOn}|${project.aspect}|${project.styleId}|${cameraSig}`;
   const sig = clips.map((c) => `${c.id}:${c.current >= 0 ? wantedKey(c) : "-"}`).join(",");
   useEffect(() => {
     const idx = loc?.index ?? 0;
@@ -136,6 +146,7 @@ export function Player() {
             if (cc) {
               if (cc.props) handle.post({ type: "props", props: cc.props });
               handle.post({ type: "duration", duration: cc.durationSec });
+              handle.post({ type: "cameraFade", fade: fadeOf.current.get(id) ?? null });
             }
             const st = useStore.getState();
             handle.post({ type: "focus", ids: st.selectedClipId === id ? st.selectedComponentIds : [] });
@@ -174,6 +185,11 @@ export function Player() {
     const curId = live.loc ? live.clips[live.loc.index]?.id : undefined;
     for (const [id, e] of frames.current) if (e.handle) e.handle.iframe.style.visibility = id === curId ? "visible" : "hidden";
   }
+
+  // ---- the slot's fade-out follows the videos (they move when clips are stretched or a video is changed)
+  useEffect(() => {
+    for (const [id, e] of frames.current) if (e.ready) e.handle?.post({ type: "cameraFade", fade: fadeOf.current.get(id) ?? null });
+  }, [fadeSig]);
 
   // ---- let other panels (size / margin controls) talk to the clip being shown
   useEffect(() => {

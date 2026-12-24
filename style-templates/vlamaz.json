@@ -22,7 +22,11 @@
     "font": { "heading": "Rubik", "body": "Poppins" },
     "stroke": { "thin": 2, "normal": 4, "thick": 6 }
   },
-  "camera": { "radius": 40, "borderColor": "#FCA702", "borderWidth": 4 },
+  "camera": {
+    "16_9": { "radius": 40, "borderColor": "#FCA702", "borderWidth": 4, "width": 360, "height": 360, "proportion": "1:1" },
+    "square": { "radius": 40, "borderColor": "#FCA702", "borderWidth": 4, "width": 360, "height": 360, "proportion": "1:1" },
+    "9_16": { "radius": 40, "borderColor": "#FCA702", "borderWidth": 4, "width": 420, "height": 560, "proportion": "3:4" }
+  },
   "visuals": {
     "bar": { "barRadius": 6 },
     "line": { "width": 5 },
